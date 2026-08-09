@@ -1,0 +1,15 @@
+{% if not cases %}
+<tr class="empty"><td colspan="5">No cases yet. Submit one, or wait for mail ingestion.</td></tr>
+{% endif %}
+{% for case in cases %}
+<tr onclick="window.location='/cases/{{ case.case_id }}'" class="clickable">
+  <td>{{ case.subject }}</td>
+  <td><span class="chip channel-{{ case.channel }}">{{ case.channel }}</span></td>
+  <td><span class="chip status-{{ case.status }}">{{ case.status }}</span></td>
+  <td>
+    {% if case.triage %}<span class="chip prio-{{ case.triage.priority }}">{{ case.triage.priority }}</span>
+    {% else %}<span class="chip">—</span>{% endif %}
+  </td>
+  <td>{{ case.assigned_team or "—" }}</td>
+</tr>
+{% endfor %}

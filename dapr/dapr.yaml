@@ -1,0 +1,44 @@
+# Dapr Multi-App Run template for local development (no Kubernetes).
+# Run from the repository root:  dapr run -f dapr/dapr.yaml
+#
+# Paths are relative to this file's directory (dapr/).
+version: 1
+common:
+  resourcesPath: ./components
+  configFilePath: ./config.yaml
+apps:
+  - appID: agent
+    appDirPath: ../
+    appProtocol: http
+    appPort: 8004
+    command: ["uv", "run", "ccm-agent"]
+    env:
+      APP_PORT: "8004"
+  - appID: case-service
+    appDirPath: ../
+    appProtocol: http
+    appPort: 8003
+    command: ["uv", "run", "ccm-case-service"]
+    env:
+      APP_PORT: "8003"
+  - appID: intake-api
+    appDirPath: ../
+    appProtocol: http
+    appPort: 8001
+    command: ["uv", "run", "ccm-api"]
+    env:
+      APP_PORT: "8001"
+  - appID: mail-ingestion
+    appDirPath: ../
+    appProtocol: http
+    appPort: 8002
+    command: ["uv", "run", "ccm-mail-ingestion"]
+    env:
+      APP_PORT: "8002"
+  - appID: frontend
+    appDirPath: ../
+    appProtocol: http
+    appPort: 8000
+    command: ["uv", "run", "ccm-frontend"]
+    env:
+      APP_PORT: "8000"

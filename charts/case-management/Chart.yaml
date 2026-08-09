@@ -1,0 +1,10 @@
+apiVersion: v2
+name: case-management
+description: Dapr-powered case management system (frontend, intake API, mail ingestion, agent, case-service with Dapr Workflow)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - dapr
+  - workflow
+  - case-management

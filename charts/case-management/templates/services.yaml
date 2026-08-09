@@ -1,0 +1,23 @@
+{{- $root := . -}}
+{{- range $name, $svc := .Values.services }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cm.fullname" $root }}-{{ $name }}
+  labels:
+    {{- include "cm.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  type: {{ (default (dict) $svc.service).type | default "ClusterIP" }}
+  selector:
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+    app.kubernetes.io/component: {{ $name }}
+  ports:
+    - name: http
+      port: {{ $root.Values.appPort }}
+      targetPort: http
+      {{- if and $svc.service $svc.service.nodePort (eq ($svc.service.type | default "ClusterIP") "NodePort") }}
+      nodePort: {{ $svc.service.nodePort }}
+      {{- end }}
+{{- end }}

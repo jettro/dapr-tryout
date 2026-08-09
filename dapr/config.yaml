@@ -1,0 +1,9 @@
+# Dapr configuration for local `dapr run` (tracing to stdout, etc.).
+apiVersion: dapr.io/v1alpha1
+kind: Configuration
+metadata:
+  name: casemgmt-config
+spec:
+  tracing:
+    samplingRate: "1"
+    stdout: true

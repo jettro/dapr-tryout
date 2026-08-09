@@ -1,0 +1,73 @@
+{{- $root := . -}}
+{{- range $name, $svc := .Values.services }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cm.fullname" $root }}-{{ $name }}
+  labels:
+    {{- include "cm.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  replicas: {{ $svc.replicas | default 1 }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+      app.kubernetes.io/component: {{ $name }}
+  template:
+    metadata:
+      labels:
+        {{- include "cm.labels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $name }}
+      annotations:
+        dapr.io/enabled: "true"
+        dapr.io/app-id: {{ $svc.appId | quote }}
+        dapr.io/app-port: {{ $root.Values.appPort | quote }}
+        dapr.io/app-protocol: "http"
+        dapr.io/enable-api-logging: "true"
+        dapr.io/log-level: {{ $root.Values.logLevel | lower | quote }}
+    spec:
+      serviceAccountName: {{ include "cm.fullname" $root }}
+      containers:
+        - name: {{ $name }}
+          image: "{{ $root.Values.image.repository }}:{{ $root.Values.image.tag }}"
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          command: [{{ $svc.command | quote }}]
+          ports:
+            - name: http
+              containerPort: {{ $root.Values.appPort }}
+          env:
+            - name: APP_PORT
+              value: {{ $root.Values.appPort | quote }}
+            - name: LOG_LEVEL
+              value: {{ $root.Values.logLevel | quote }}
+            - name: PUBSUB_NAME
+              value: {{ $root.Values.dapr.pubsubName | quote }}
+            - name: STATESTORE_NAME
+              value: {{ $root.Values.dapr.statestoreName | quote }}
+            - name: SECRETSTORE_NAME
+              value: {{ $root.Values.dapr.secretstoreName | quote }}
+            - name: OPENAI_MODEL
+              value: {{ $root.Values.openai.model | quote }}
+            {{- if $svc.needsOpenAI }}
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cm.openaiSecretName" $root }}
+                  key: {{ $root.Values.openai.secretKey }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            {{- toYaml $root.Values.resources | nindent 12 }}
+{{- end }}

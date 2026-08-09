@@ -1,0 +1,65 @@
+# Dapr building-block components for the case-management app.
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: {{ .Values.dapr.pubsubName }}
+  labels:
+    {{- include "cm.labels" . | nindent 4 }}
+spec:
+  type: pubsub.redis
+  version: v1
+  metadata:
+    - name: redisHost
+      value: {{ include "cm.redisHost" . | quote }}
+    - name: redisPassword
+      value: ""
+---
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: {{ .Values.dapr.statestoreName }}
+  labels:
+    {{- include "cm.labels" . | nindent 4 }}
+spec:
+  type: state.redis
+  version: v1
+  metadata:
+    - name: redisHost
+      value: {{ include "cm.redisHost" . | quote }}
+    - name: redisPassword
+      value: ""
+    # Required so this store can back Dapr Workflow (actor state).
+    - name: actorStateStore
+      value: "true"
+---
+# Kubernetes-native secret store, exposed under our logical name so the agent
+# can read the OpenAI key via the Dapr secret store building block.
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: {{ .Values.dapr.secretstoreName }}
+  labels:
+    {{- include "cm.labels" . | nindent 4 }}
+spec:
+  type: secretstores.kubernetes
+  version: v1
+  metadata:
+    - name: defaultNamespace
+      value: {{ .Release.Namespace | quote }}
+---
+# Cron input binding that drives the mail-ingestion service. Dapr invokes
+# POST /mail-poll on the mail-ingestion app on each tick.
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: mail-poll
+  labels:
+    {{- include "cm.labels" . | nindent 4 }}
+spec:
+  type: bindings.cron
+  version: v1
+  metadata:
+    - name: schedule
+      value: {{ .Values.dapr.mailPollSchedule | quote }}
+scopes:
+  - {{ (index .Values.services "mail-ingestion").appId | quote }}

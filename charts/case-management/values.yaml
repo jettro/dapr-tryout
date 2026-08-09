@@ -1,0 +1,83 @@
+# Default values for the case-management chart.
+
+# Container image built from docker/Dockerfile. With OrbStack, images built with
+# the local Docker daemon are directly available to the cluster, so we default
+# to pullPolicy: Never (no registry required).
+image:
+  repository: ccm
+  tag: dev
+  pullPolicy: Never
+
+# Port every service listens on (must match dapr.io/app-port).
+appPort: 8000
+logLevel: INFO
+
+# OpenAI configuration for the agent service.
+openai:
+  model: gpt-4o-mini
+  # Create a Kubernetes Secret with the API key. Provide the key at install time:
+  #   helm install ... --set openai.apiKey=sk-...
+  # or point existingSecret at a Secret you created out-of-band.
+  createSecret: true
+  apiKey: ""
+  existingSecret: ""     # if set, overrides createSecret
+  secretName: openai     # logical name (also used by the Dapr secret store)
+  secretKey: OPENAI_API_KEY
+
+# Dapr component names (must match ccm_common.constants).
+dapr:
+  pubsubName: casemgmt-pubsub
+  statestoreName: casemgmt-statestore
+  secretstoreName: casemgmt-secrets
+  # Cron schedule for the mail-ingestion input binding.
+  mailPollSchedule: "@every 15s"
+
+# Bundled Redis used as the pub/sub broker and state store.
+redis:
+  enabled: true
+  image: redis:7-alpine
+
+# Service definitions. Each becomes a Deployment + Service with a Dapr sidecar.
+services:
+  frontend:
+    appId: frontend
+    command: ccm-frontend
+    replicas: 1
+    # Expose the UI as a NodePort so it is reachable on OrbStack.
+    service:
+      type: NodePort
+      nodePort: 30080
+  intake-api:
+    appId: intake-api
+    command: ccm-api
+    replicas: 1
+    service:
+      type: NodePort
+      nodePort: 30081
+  mail-ingestion:
+    appId: mail-ingestion
+    command: ccm-mail-ingestion
+    replicas: 1
+    service:
+      type: ClusterIP
+  case-service:
+    appId: case-service
+    command: ccm-case-service
+    replicas: 1
+    service:
+      type: ClusterIP
+  agent:
+    appId: agent
+    command: ccm-agent
+    replicas: 1
+    needsOpenAI: true
+    service:
+      type: ClusterIP
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi

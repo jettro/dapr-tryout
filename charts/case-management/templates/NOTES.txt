@@ -1,0 +1,20 @@
+Case Management ({{ .Release.Name }}) has been deployed.
+
+Services (Dapr app-ids):
+{{- range $name, $svc := .Values.services }}
+  - {{ $svc.appId }} ({{ $name }})
+{{- end }}
+
+Access the UI and API (NodePort on OrbStack):
+  Frontend:   http://localhost:{{ (index .Values.services "frontend").service.nodePort }}
+  Intake API: http://localhost:{{ (index .Values.services "intake-api").service.nodePort }}/docs
+
+Or use port-forward:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "cm.fullname" . }}-frontend 8080:{{ .Values.appPort }}
+
+Try the API:
+  curl -X POST http://localhost:{{ (index .Values.services "intake-api").service.nodePort }}/cases \
+    -H 'content-type: application/json' \
+    -d '{"subject":"Cannot reset password","body":"The reset link 500s","reporter":"me@example.com"}'
+
+Watch the workflow drive each case through: received -> triaging -> triaged -> routed -> resolved.

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Case {{ case_id }}{% endblock %}
+{% block content %}
+<a href="/" class="back">← back to cases</a>
+{% if not case %}
+  <div class="card"><p>Case <code>{{ case_id }}</code> not found (it may still be processing).</p></div>
+{% else %}
+<section class="grid"
+         hx-get="/cases/{{ case.case_id }}"
+         hx-trigger="every 3s"
+         hx-select="section.grid"
+         hx-swap="outerHTML">
+  <div class="card">
+    <h2>{{ case.subject }}</h2>
+    <p class="meta">
+      <span class="chip channel-{{ case.channel }}">{{ case.channel }}</span>
+      <span class="chip status-{{ case.status }}">{{ case.status }}</span>
+      {% if case.assigned_team %}<span class="chip">team: {{ case.assigned_team }}</span>{% endif %}
+    </p>
+    <p class="meta">From: {{ case.reporter or "unknown" }} · {{ case.received_at }}</p>
+    <h3>Body</h3>
+    <pre class="body">{{ case.body or "(no body)" }}</pre>
+  </div>
+
+  <div class="card">
+    <h3>Agent triage</h3>
+    {% if case.triage %}
+      <dl>
+        <dt>Category</dt><dd>{{ case.triage.category }}</dd>
+        <dt>Priority</dt><dd><span class="chip prio-{{ case.triage.priority }}">{{ case.triage.priority }}</span></dd>
+        <dt>Suggested team</dt><dd>{{ case.triage.suggested_team }}</dd>
+        <dt>Requires human</dt><dd>{{ "yes" if case.triage.requires_human else "no" }}</dd>
+        <dt>Tags</dt><dd>{% for t in case.triage.tags %}<span class="chip">{{ t }}</span> {% endfor %}</dd>
+        <dt>Summary</dt><dd>{{ case.triage.summary }}</dd>
+        <dt>Suggested reply</dt><dd><pre class="body">{{ case.triage.suggested_reply }}</pre></dd>
+      </dl>
+    {% else %}
+      <p class="hint">Awaiting triage by the agent…</p>
+    {% endif %}
+
+    <h3>History</h3>
+    <ul class="history">
+      {% for entry in case.history %}<li>{{ entry }}</li>{% endfor %}
+    </ul>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="grid">
+  <div class="card">
+    <h2>New case</h2>
+    <form hx-post="/cases" hx-target="#rows" hx-swap="innerHTML" hx-on::after-request="this.reset()">
+      <label>Subject
+        <input type="text" name="subject" required placeholder="Short summary" />
+      </label>
+      <label>Reporter
+        <input type="text" name="reporter" placeholder="you@example.com" />
+      </label>
+      <label>Body
+        <textarea name="body" rows="5" placeholder="Describe the case..."></textarea>
+      </label>
+      <button type="submit">Submit case</button>
+    </form>
+    <p class="hint">Cases can also arrive by <strong>mail</strong> (cron ingestion) or the <strong>API</strong>.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Cases</h2>
+      <span class="hint">auto-refreshes every 3s</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Subject</th><th>Channel</th><th>Status</th><th>Priority</th><th>Team</th>
+        </tr>
+      </thead>
+      <tbody id="rows" hx-get="/cases" hx-trigger="every 3s" hx-swap="innerHTML">
+        {% include "_rows.html" %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
