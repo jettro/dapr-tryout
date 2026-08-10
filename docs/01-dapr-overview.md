@@ -16,10 +16,15 @@ A case can arrive through a web interface, a REST endpoint, or a simulated
 mailbox. An OpenAI-backed agent triages it, and a workflow moves it through the
 rest of its lifecycle.
 
-This post is about what Dapr contributed to that application and, equally
-important, where the abstraction stops. I will cover the developer tooling—the
-uv workspace, the single multi-service image, the `Makefile`, and the HTMX
-frontend—in the next post.
+In this post, you will learn what Dapr contributed to that application and,
+equally important, where the abstraction stops. You will not find a detailed
+explanation of uv workspaces and local source references here. If those topics
+are new to you, my earlier posts [Structuring Python projects with
+uv](https://coenradie.com/posts/structuring-python-projects-with-uv/) and
+[Making larger Python projects work with uv, from source to
+Docker](https://coenradie.com/posts/making-larger-python-projects-work-with-uv-from-source-to-docker/)
+provide the background. Here, you can focus on Dapr and how the building blocks
+work together.
 
 ## The mental model that made Dapr click for me
 
@@ -48,9 +53,9 @@ capability.
 
 Traffic flows in both directions:
 
-- My application calls Dapr to publish an event, store state, invoke another
+- Your application calls Dapr to publish an event, store state, invoke another
   application, or retrieve a secret.
-- Dapr calls my application to deliver a message or trigger an input binding.
+- Dapr calls your application to deliver a message or trigger an input binding.
 
 On Kubernetes, annotations cause the Dapr injector to add the sidecar container
 to each pod. During local development, `dapr run -f` starts the applications and
@@ -58,7 +63,7 @@ their sidecars together.
 
 Component YAML connects a logical name such as `casemgmt-pubsub` to a concrete
 implementation such as Redis Streams. That removes infrastructure clients from
-my Python code. It does not make every backend perfectly interchangeable:
+your application code. It does not make every backend perfectly interchangeable:
 component capabilities and operational behaviour still differ, so changing a
 backend deserves testing.
 
@@ -67,6 +72,16 @@ backend deserves testing.
 The system has five Python services and Redis. All Python services come from
 one uv workspace and one container image, but each runs as a separate process
 and Dapr application.
+
+Dapr does not require you to put multiple services in one image. I chose that
+approach because these services belong to the same learning application, share
+the `ccm-common` package, and are resolved by one lockfile. The image contains
+all service entry points, while each Kubernetes Deployment selects one command,
+such as `ccm-frontend` or `ccm-case-service`. For this project, that means you
+build and distribute one version-aligned artifact instead of managing five
+nearly identical images. The trade-off is tighter release coupling and a larger
+artifact, so independently owned production services may be better served by
+separate images.
 
 | Service | Dapr app ID | Responsibility |
 |---|---|---|
@@ -100,7 +115,7 @@ the same `case.intake` topic.
 
 Here is how the Dapr building blocks map to the application:
 
-| Building block | Where I use it | Backing implementation |
+| Building block | Where you see it | Backing implementation |
 |---|---|---|
 | Pub/Sub | Intake services to `case-service` | Redis Streams |
 | State management | Case aggregate and a simple case index | Redis |
@@ -111,8 +126,8 @@ Here is how the Dapr building blocks map to the application:
 
 ## One case, from intake to completion
 
-Following one case made the individual building blocks easier to understand
-than studying them in isolation.
+By following one case from intake to completion, you can see how the individual
+building blocks work together instead of studying them in isolation.
 
 ### Publishing one intake event
 
@@ -164,14 +179,15 @@ spec:
       value: "ccm-case-management-redis:6379"
 ```
 
-Pub/sub is the seam that lets me add another intake channel without changing
+Pub/sub is the seam that lets you add another intake channel without changing
 the case processor. It also introduces an obligation: delivery is at least
-once, so consumers must tolerate duplicates.
+once, so your consumers must tolerate duplicates.
 
 ### Turning the event into a workflow
 
 `case-service` registers a subscription with `dapr-ext-fastapi`. Dapr delivers
-the payload inside a CloudEvent envelope, from which I only need `data`.
+the payload inside a CloudEvent envelope. In the handler, you only need its
+`data` field.
 
 ```python
 # packages/case_service/src/ccm_case_service/app.py
@@ -199,8 +215,8 @@ the message to `case.intake.deadletter` instead of silently losing it.
 
 ### Keeping orchestration readable
 
-The workflow is the heart of the example. It reads top-to-bottom, while Dapr
-persists its progress after each activity.
+The workflow is the heart of the example. You can read it from top to bottom,
+while Dapr persists its progress after each activity.
 
 ```python
 # packages/case_service/src/ccm_case_service/workflow.py
@@ -240,12 +256,13 @@ calls, state changes, clocks, and randomness therefore belong in activities,
 not in the workflow body. In my application, `triage_case` invokes the agent
 and the other activities update state.
 
-This gives me three things I would otherwise have to build myself:
+With this workflow, you get three things you would otherwise have to build
+yourself:
 
 1. Progress survives a process restart.
 2. The network-bound triage activity has an explicit retry policy.
-3. The lifecycle remains visible as one piece of code instead of being spread
-   over several message handlers.
+3. You can see the complete lifecycle in one piece of code instead of finding
+   it spread over several message handlers.
 
 Dapr Workflow uses actors internally. That is why the Redis state component
 contains the following metadata:
@@ -374,8 +391,9 @@ def _resolve_api_key(self) -> str:
     )
 ```
 
-Both environments now exercise the Dapr secret API. Locally it reads the
-ignored `dapr/secrets.local.json` file. On Kubernetes it reads only the selected
+The environment variable is an explicit override. With the documented local and Kubernetes configurations,
+OPENAI_API_KEY is not set in the application environment, so the agent retrieves it through Dapr. Locally 
+it reads the ignored `dapr/secrets.local.json` file. On Kubernetes it reads only the selected
 Kubernetes Secret. The chart creates a service account per application, grants
 only the agent `get` access to that Secret, denies the default Kubernetes secret
 store, and restricts the custom store to the selected secret name. The key is
@@ -383,8 +401,7 @@ not injected into the container environment.
 
 ## Running the example yourself
 
-The commands below come from the repository rather than from a generic Dapr
-tutorial.
+You can run the commands below directly from the repository.
 
 ### 1. Check out and validate the code
 
@@ -412,8 +429,9 @@ ${EDITOR:-vi} dapr/secrets.local.json
 make dev
 ```
 
-`dapr/secrets.local.json` is ignored by Git. I still check `git status` before
-committing because a real credential should never enter repository history.
+`dapr/secrets.local.json` is ignored by Git. You should still check `git status`
+before committing because a real credential should never enter repository
+history.
 
 Open the interface and the intake API documentation:
 
@@ -451,7 +469,7 @@ docker rm --force ccm-redis
 ### 3. Deploy to Kubernetes
 
 The chart is designed for a local cluster whose container runtime can see the
-locally built image. I use OrbStack. Before deploying, I verify the current
+locally built image. I use OrbStack. Before deploying, verify your current
 context instead of assuming it:
 
 ```bash
@@ -548,7 +566,3 @@ because I can still see where it ends.
 - [Dapr input and output bindings](https://docs.dapr.io/developing-applications/building-blocks/bindings/)
 - [Dapr secret stores](https://docs.dapr.io/developing-applications/building-blocks/secrets/)
 - [Source code for this example](https://github.com/jettro/dapr-tryout)
-
-The next post will cover the developer experience around this application: the
-uv workspace, the single multi-service image, the `Makefile`, local multi-app
-execution, and the HTMX interface.
