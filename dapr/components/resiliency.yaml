@@ -1,0 +1,51 @@
+apiVersion: dapr.io/v1alpha1
+kind: Resiliency
+metadata:
+  name: casemgmt-resiliency
+scopes:
+  - frontend
+  - intake-api
+  - mail-ingestion
+  - case-service
+spec:
+  policies:
+    timeouts:
+      serviceCall: 5s
+      agentCall: 45s
+      componentCall: 5s
+    retries:
+      intakeDelivery:
+        policy: exponential
+        maxInterval: 5s
+        maxRetries: 5
+      componentOperation:
+        policy: constant
+        duration: 500ms
+        maxRetries: 3
+    circuitBreakers:
+      serviceCircuit:
+        maxRequests: 1
+        timeout: 30s
+        trip: consecutiveFailures >= 5
+  targets:
+    apps:
+      agent:
+        timeout: agentCall
+        circuitBreaker: serviceCircuit
+      case-service:
+        timeout: serviceCall
+        circuitBreaker: serviceCircuit
+      intake-api:
+        timeout: serviceCall
+        circuitBreaker: serviceCircuit
+    components:
+      casemgmt-pubsub:
+        inbound:
+          retry: intakeDelivery
+        outbound:
+          timeout: componentCall
+          retry: componentOperation
+      casemgmt-statestore:
+        outbound:
+          timeout: componentCall
+          retry: componentOperation

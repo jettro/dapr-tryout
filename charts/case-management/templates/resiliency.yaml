@@ -1,0 +1,53 @@
+apiVersion: dapr.io/v1alpha1
+kind: Resiliency
+metadata:
+  name: {{ include "cm.fullname" . }}
+  labels:
+    {{- include "cm.labels" . | nindent 4 }}
+scopes:
+  - {{ (index .Values.services "frontend").appId | quote }}
+  - {{ (index .Values.services "intake-api").appId | quote }}
+  - {{ (index .Values.services "mail-ingestion").appId | quote }}
+  - {{ (index .Values.services "case-service").appId | quote }}
+spec:
+  policies:
+    timeouts:
+      serviceCall: 5s
+      agentCall: 45s
+      componentCall: 5s
+    retries:
+      intakeDelivery:
+        policy: exponential
+        maxInterval: 5s
+        maxRetries: 5
+      componentOperation:
+        policy: constant
+        duration: 500ms
+        maxRetries: 3
+    circuitBreakers:
+      serviceCircuit:
+        maxRequests: 1
+        timeout: 30s
+        trip: consecutiveFailures >= 5
+  targets:
+    apps:
+      {{ (index .Values.services "agent").appId }}:
+        timeout: agentCall
+        circuitBreaker: serviceCircuit
+      {{ (index .Values.services "case-service").appId }}:
+        timeout: serviceCall
+        circuitBreaker: serviceCircuit
+      {{ (index .Values.services "intake-api").appId }}:
+        timeout: serviceCall
+        circuitBreaker: serviceCircuit
+    components:
+      {{ .Values.dapr.pubsubName }}:
+        inbound:
+          retry: intakeDelivery
+        outbound:
+          timeout: componentCall
+          retry: componentOperation
+      {{ .Values.dapr.statestoreName }}:
+        outbound:
+          timeout: componentCall
+          retry: componentOperation

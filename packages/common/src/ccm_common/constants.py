@@ -15,6 +15,7 @@ MAIL_CRON_BINDING = "mail-poll"
 
 # Pub/sub topics.
 TOPIC_INTAKE = "case.intake"
+TOPIC_INTAKE_DEADLETTER = "case.intake.deadletter"
 TOPIC_UPDATED = "case.updated"
 
 # Dapr app-ids (used for service invocation).
@@ -26,6 +27,11 @@ APPID_AGENT = "agent"
 
 # State store keys.
 CASE_INDEX_KEY = "case-index"
+
+# Optimistic-concurrency retries for the shared case index. The Redis state
+# component supports ETags, so concurrent case writers can re-read and retry
+# instead of silently dropping another writer's case id.
+CASE_INDEX_MAX_WRITE_ATTEMPTS = 5
 
 
 def case_state_key(case_id: str) -> str:

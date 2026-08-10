@@ -24,10 +24,11 @@ spec:
         dapr.io/app-id: {{ $svc.appId | quote }}
         dapr.io/app-port: {{ $root.Values.appPort | quote }}
         dapr.io/app-protocol: "http"
+        dapr.io/config: {{ include "cm.fullname" $root | quote }}
         dapr.io/enable-api-logging: "true"
         dapr.io/log-level: {{ $root.Values.logLevel | lower | quote }}
     spec:
-      serviceAccountName: {{ include "cm.fullname" $root }}
+      serviceAccountName: {{ include "cm.serviceAccountName" (dict "root" $root "name" $name) }}
       containers:
         - name: {{ $name }}
           image: "{{ $root.Values.image.repository }}:{{ $root.Values.image.tag }}"
@@ -50,11 +51,12 @@ spec:
             - name: OPENAI_MODEL
               value: {{ $root.Values.openai.model | quote }}
             {{- if $svc.needsOpenAI }}
-            - name: OPENAI_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "cm.openaiSecretName" $root }}
-                  key: {{ $root.Values.openai.secretKey }}
+            # The agent retrieves the key through the scoped Dapr secret-store
+            # API. It is intentionally not injected as an environment value.
+            - name: OPENAI_SECRET_NAME
+              value: {{ include "cm.openaiSecretName" $root | quote }}
+            - name: OPENAI_SECRET_KEY
+              value: {{ $root.Values.openai.secretKey | quote }}
             {{- end }}
           readinessProbe:
             httpGet:

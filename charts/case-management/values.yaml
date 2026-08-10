@@ -15,13 +15,9 @@ logLevel: INFO
 # OpenAI configuration for the agent service.
 openai:
   model: gpt-4o-mini
-  # Create a Kubernetes Secret with the API key. Provide the key at install time:
-  #   helm install ... --set openai.apiKey=sk-...
-  # or point existingSecret at a Secret you created out-of-band.
-  createSecret: true
-  apiKey: ""
-  existingSecret: ""     # if set, overrides createSecret
-  secretName: openai     # logical name (also used by the Dapr secret store)
+  # Production-safe default: refer to a Secret created out-of-band. The deploy
+  # script creates/updates this without storing the API key in Helm values.
+  existingSecret: ccm-openai
   secretKey: OPENAI_API_KEY
 
 # Dapr component names (must match ccm_common.constants).
@@ -29,6 +25,9 @@ dapr:
   pubsubName: casemgmt-pubsub
   statestoreName: casemgmt-statestore
   secretstoreName: casemgmt-secrets
+  tracing:
+    samplingRate: "0.1"
+    stdout: true
   # Cron schedule for the mail-ingestion input binding.
   mailPollSchedule: "@every 15s"
 

@@ -9,6 +9,7 @@ Responsibilities:
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from typing import Protocol
 
 from ccm_common import constants
 from ccm_common.dapr_client import CaseRepository
@@ -19,6 +20,7 @@ from ccm_common.web import add_health_routes
 from dapr.ext.fastapi import DaprApp
 from dapr.ext.workflow import DaprWorkflowClient
 from fastapi import FastAPI, HTTPException
+from grpc import RpcError, StatusCode
 from pydantic import BaseModel, ConfigDict
 
 from ccm_case_service.workflow import case_lifecycle, wfr
@@ -33,6 +35,10 @@ class IntakeCloudEvent(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
     data: IntakeEvent
+
+
+class WorkflowScheduler(Protocol):
+    def schedule_new_workflow(self, workflow, *, input: dict, instance_id: str) -> str: ...
 
 
 @asynccontextmanager
@@ -51,21 +57,46 @@ dapr_app = DaprApp(app)
 add_health_routes(app)
 
 
-@dapr_app.subscribe(pubsub=settings.pubsub_name, topic=constants.TOPIC_INTAKE)
+@dapr_app.subscribe(
+    pubsub=settings.pubsub_name,
+    topic=constants.TOPIC_INTAKE,
+    dead_letter_topic=constants.TOPIC_INTAKE_DEADLETTER,
+)
 def on_intake(event: IntakeCloudEvent) -> dict[str, str]:
+    return handle_intake(event, repo, DaprWorkflowClient())
+
+
+def handle_intake(
+    event: IntakeCloudEvent,
+    repository: CaseRepository,
+    workflow_client: WorkflowScheduler,
+) -> dict[str, str]:
     """Start a case lifecycle workflow for each intake event."""
     intake = event.data
-    client = DaprWorkflowClient()
+
+    # The case record is the durable inbox marker after the first workflow
+    # activity. It prevents a redelivered message from reusing a completed
+    # workflow instance id.
+    if repository.get(intake.case_id) is not None:
+        logger.info("Ignoring already-persisted intake for case %s", intake.case_id)
+        return {"status": "SUCCESS"}
+
     try:
-        client.schedule_new_workflow(
+        workflow_client.schedule_new_workflow(
             workflow=case_lifecycle,
             input=intake.model_dump(mode="json"),
             instance_id=intake.case_id,
         )
         logger.info("Scheduled workflow for case %s", intake.case_id)
-    except Exception as exc:  # noqa: BLE001 - duplicate delivery is not fatal
-        logger.warning("Could not schedule workflow for %s: %s", intake.case_id, exc)
-    # Ack the message either way (idempotent on instance_id).
+    except RpcError as exc:
+        if exc.code() == StatusCode.ALREADY_EXISTS:
+            logger.info("Workflow already active for case %s", intake.case_id)
+            return {"status": "SUCCESS"}
+        # Let FastAPI return an error. The Dapr inbound resiliency policy then
+        # redelivers the message and eventually routes it to the dead-letter
+        # topic instead of silently acknowledging a transient failure.
+        logger.exception("Could not schedule workflow for %s", intake.case_id)
+        raise
     return {"status": "SUCCESS"}
 
 

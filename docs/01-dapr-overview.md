@@ -1,209 +1,123 @@
 ---
 title: "Learning Dapr by Building a Case Management System"
-description: "A hands-on tour of Dapr's building blocks — pub/sub, state, service invocation, bindings, secrets and workflow — through a real Python application running on Kubernetes."
+description: "What I learned about Dapr's pub/sub, state, service invocation, bindings, secrets, and workflows while building a Python case-management application on Kubernetes."
 tags: [dapr, kubernetes, python, microservices, workflow]
 ---
 
 # Learning Dapr by Building a Case Management System
 
-> This is the first post in a series. It focuses on **Dapr itself** and how it is
-> used in the sample application. A follow-up post covers the surrounding
-> plumbing (the uv workspace, the Docker image, the `Makefile`, the frontend),
-> so you will not find much of that here.
+I learn a framework best when I make it solve a realistic problem. For Dapr, I
+did not want another hello-world service that stores one value in Redis. I
+wanted several services, asynchronous and synchronous communication, durable
+state, a long-running process, and one external secret.
 
-## Table of contents
+That became a small [case-management system](https://github.com/jettro/dapr-tryout).
+A case can arrive through a web interface, a REST endpoint, or a simulated
+mailbox. An OpenAI-backed agent triages it, and a workflow moves it through the
+rest of its lifecycle.
 
-1. [What is Dapr?](#1-what-is-dapr)
-2. [How Dapr works](#2-how-dapr-works)
-3. [When to use Dapr — and when not to](#3-when-to-use-dapr--and-when-not-to)
-4. [The example project](#4-the-example-project)
-5. [Code walkthrough of the Dapr building blocks](#5-code-walkthrough-of-the-dapr-building-blocks)
-   - [Pub/Sub](#51-pubsub--decoupling-intake-from-processing)
-   - [State management](#52-state-management--persisting-the-case)
-   - [Service invocation](#53-service-invocation--calling-other-apps-by-name)
-   - [Input bindings](#54-input-bindings--mail-arrives-on-a-schedule)
-   - [Secrets](#55-secrets--the-openai-api-key)
-   - [Workflow](#56-workflow--orchestrating-the-case-lifecycle)
-6. [Deploying with Helm](#6-deploying-with-helm)
-7. [How a single case flows through the system](#7-how-a-single-case-flows-through-the-system)
-8. [Lessons learned & gotchas](#8-lessons-learned--gotchas)
-9. [Further reading](#9-further-reading)
+This post is about what Dapr contributed to that application and, equally
+important, where the abstraction stops. I will cover the developer tooling—the
+uv workspace, the single multi-service image, the `Makefile`, and the HTMX
+frontend—in the next post.
 
----
+## The mental model that made Dapr click for me
 
-## 1. What is Dapr?
+[Dapr](https://dapr.io/) is a runtime for distributed applications. Its APIs
+cover recurring integration concerns such as messaging, state, service
+invocation, bindings, secrets, and durable workflows.
 
-[Dapr](https://dapr.io) (Distributed Application Runtime) is a portable runtime
-that gives you the **building blocks** you keep re-implementing in every
-distributed system: publish/subscribe messaging, state stores, service-to-service
-calls, input/output bindings, secret management, and durable workflows.
+The central idea is the sidecar. Each application process talks over HTTP or
+gRPC to a nearby `daprd` process. The sidecar then talks to Redis, another Dapr
+application, Kubernetes, or whichever component implements the requested
+capability.
 
-The key idea is a **sidecar**. Your service does not import a Redis client, a
-Kafka client, an AWS SDK and a service-discovery library. Instead, it makes a
-plain HTTP or gRPC call to a Dapr process (`daprd`) running next to it, and Dapr
-talks to the actual infrastructure. The concrete technology — Redis vs. Kafka
-vs. Azure Service Bus — is a **YAML configuration detail**, not a code change.
-
-A few properties fall out of this design:
-
-- **Language agnostic.** Dapr is an HTTP/gRPC API. There are convenience SDKs
-  (Python, .NET, Java, Go, JS, …), but they are thin wrappers over the API.
-- **Pluggable infrastructure.** Swap Redis for Kafka by editing a component
-  file; the application code is untouched.
-- **Cloud agnostic.** The same code runs on your laptop, on Kubernetes, or on a
-  managed cloud, because the sidecar hides the differences.
-- **Cross-cutting concerns for free.** mTLS between services, retries,
-  observability (tracing/metrics) and resiliency policies are handled by the
-  sidecar.
-
-## 2. How Dapr works
-
-Every instance of your app runs alongside a Dapr sidecar. On Kubernetes this is
-an extra container injected into your pod (you'll see pods become `2/2` instead
-of `1/1`). Locally, the `dapr` CLI launches `daprd` next to each process.
-
-```
-                 pod / process
-   ┌───────────────────────────────────────┐
-   │   your app          Dapr sidecar       │
-   │  ┌─────────┐  HTTP  ┌──────────────┐   │
-   │  │ FastAPI │◀──────▶│    daprd     │◀──┼──▶  Redis / Kafka / cloud services
-   │  └─────────┘  gRPC  └──────────────┘   │      (via "components")
-   └───────────────────────────────────────┘
-             ▲                    ▲
-     app calls Dapr        Dapr calls app back
-   (publish, get state)   (deliver messages,
-                           trigger bindings)
+```text
+                  pod or local process group
+   ┌────────────────────────────────────────────┐
+   │                                            │
+   │  ┌────────────┐  HTTP/gRPC  ┌───────────┐  │
+   │  │ Python app │◀───────────▶│   daprd   │  │
+   │  └────────────┘             └─────┬─────┘  │
+   │                                   │        │
+   └───────────────────────────────────┼────────┘
+                                       │
+                         Redis, another sidecar,
+                         Kubernetes, or a cloud service
 ```
 
-Traffic flows **both ways**:
+Traffic flows in both directions:
 
-- **App → Dapr:** you publish an event, save state, invoke another service, or
-  read a secret. You call `http://localhost:3500/v1.0/...` (or use the SDK).
-- **Dapr → App:** Dapr delivers a pub/sub message, fires an input binding, or
-  routes an incoming service-invocation call to an HTTP route on your app.
+- My application calls Dapr to publish an event, store state, invoke another
+  application, or retrieve a secret.
+- Dapr calls my application to deliver a message or trigger an input binding.
 
-Two kinds of YAML tie it together:
+On Kubernetes, annotations cause the Dapr injector to add the sidecar container
+to each pod. During local development, `dapr run -f` starts the applications and
+their sidecars together.
 
-- **Components** (`kind: Component`) declare a capability and its backing tech,
-  e.g. "a pub/sub named `casemgmt-pubsub` implemented by Redis".
-- **Configuration** (`kind: Configuration`) sets runtime options such as tracing.
+Component YAML connects a logical name such as `casemgmt-pubsub` to a concrete
+implementation such as Redis Streams. That removes infrastructure clients from
+my Python code. It does not make every backend perfectly interchangeable:
+component capabilities and operational behaviour still differ, so changing a
+backend deserves testing.
 
-The building blocks used in this project:
+## The application I built
 
-| Building block         | What it gives you                                        | Backed by (here)   |
-|------------------------|----------------------------------------------------------|--------------------|
-| **Pub/Sub**            | At-least-once topic messaging with CloudEvents           | Redis Streams      |
-| **State management**   | Key/value store with ETags, bulk & transactions          | Redis              |
-| **Service invocation** | Call another app by *app-id* with mTLS, retries, tracing | Dapr sidecars      |
-| **Bindings**           | Trigger code from (or push to) external systems          | Cron (input)       |
-| **Secrets**            | Read secrets through a uniform API                       | Kubernetes secrets |
-| **Workflow**           | Durable, code-first orchestration with retries           | Actors + state     |
+The system has five Python services and Redis. All Python services come from
+one uv workspace and one container image, but each runs as a separate process
+and Dapr application.
 
-## 3. When to use Dapr — and when not to
+| Service | Dapr app ID | Responsibility |
+|---|---|---|
+| `frontend` | `frontend` | HTMX interface for creating and inspecting cases |
+| `intake-api` | `intake-api` | REST gateway that publishes intake events |
+| `mail-ingestion` | `mail-ingestion` | Turns mock email into intake events on a schedule |
+| `case-service` | `case-service` | Owns case state and runs the lifecycle workflow |
+| `agent` | `agent` | Uses OpenAI to classify and route a case |
+| `redis` | none | Backs pub/sub and application/workflow state |
 
-**Good fit when:**
+The important architectural choice is that every intake channel converges on
+the same `case.intake` topic.
 
-- You have **several services** that need to talk, share state and exchange
-  events, and you don't want to hand-roll (and re-learn) each integration.
-- You want to **defer or change infrastructure choices** (start on Redis, move
-  to Kafka/cloud later) without rewriting code.
-- You are **polyglot** — different services in different languages that must
-  interoperate over the same messaging/state conventions.
-- You need **durable orchestration** (sagas, long-running processes, retries)
-  but don't want to run a separate workflow engine.
-- You want **mTLS, retries and tracing** between services without adding a full
-  service mesh.
-
-**Probably overkill when:**
-
-- It's a **single monolith** or one small service with no inter-service
-  messaging — the sidecar is extra moving parts for little gain.
-- You are **deeply committed to one cloud's SDK** and value its specific
-  features over portability.
-- You have **ultra-low-latency** requirements where the extra
-  app→sidecar→infrastructure hop matters (though it's usually negligible).
-- Your team can't take on the **operational cost** of running the Dapr control
-  plane and understanding the sidecar model.
-
-A useful rule of thumb: Dapr shines when the **number of integrations and
-services grows**. For a hello-world it's ceremony; for a system like the one
-below it removes a lot of boilerplate.
-
-## 4. The example project
-
-The application is a **case management system**. A "case" is a unit of work —
-think a support ticket. Cases enter through three channels, an LLM **agent**
-pre-processes (triages) them, and a **Dapr Workflow** drives each case through
-its lifecycle.
-
-### Components (one pod each, all sharing a single Python codebase)
-
-| Service          | Dapr app-id      | Responsibility                                              |
-|------------------|------------------|-------------------------------------------------------------|
-| `frontend`       | `frontend`       | HTMX UI to create/list/view cases (calls other apps).       |
-| `intake-api`     | `intake-api`     | REST intake gateway; **publishes** intake events.           |
-| `mail-ingestion` | `mail-ingestion` | Turns inbound mail into cases via a **cron input binding**. |
-| `case-service`   | `case-service`   | Runs the **Workflow**, **subscribes** to intake, owns state.|
-| `agent`          | `agent`          | OpenAI-backed triage, reached via **service invocation**.   |
-| `redis`          | –                | Backs both pub/sub and the state store.                     |
-
-### The pipeline
-
-```
-   mail ──(cron binding)──▶ mail-ingestion ─┐
-                                            │  publish "case.intake"
-   REST ─────────────────▶ intake-api ──────┤  (pub/sub)
-                                            │
-   UI  ──(service invoke)─▶ frontend ───────┘
-                                            │
-                                            ▼
-                              case-service (subscriber)
-                                            │
-                             starts a Dapr Workflow per case
-                                            │
-        persist ─▶ triage ─▶ apply ─▶ route ─▶ finalize
-          state    invoke     state   state    state + publish
-                   agent
+```text
+  browser ──service invocation──┐
+                               │
+  REST ────────────────────────┼──▶ intake-api ──publish──┐
+                               │                          │
+  cron binding ──▶ mail-ingestion ───────publish─────────┤
+                                                          ▼
+                                              case-service subscriber
+                                                          │
+                                              start one workflow per case
+                                                          │
+                                persist ─▶ triage ─▶ route ─▶ finalize
+                                  │          │         │          │
+                                state      invoke    state      state
+                                             │
+                                           agent
 ```
 
-Every channel converges on the **same** `case.intake` topic, so there is exactly
-one processing path regardless of how a case arrived. That is a direct benefit of
-using pub/sub for intake.
+Here is how the Dapr building blocks map to the application:
 
-> All the Dapr-facing code lives in one small helper module,
-> `packages/common/src/ccm_common/dapr_client.py`, plus the workflow definition
-> in `packages/case_service`. The snippets below are taken from there verbatim.
+| Building block | Where I use it | Backing implementation |
+|---|---|---|
+| Pub/Sub | Intake services to `case-service` | Redis Streams |
+| State management | Case aggregate and a simple case index | Redis |
+| Service invocation | Frontend to APIs; workflow activity to agent | Dapr sidecars |
+| Input binding | Scheduled mailbox polling | Dapr cron binding |
+| Secrets | Agent retrieves the OpenAI key through Dapr | Local file or Kubernetes Secret |
+| Workflow | Case lifecycle and activity retries | Dapr Workflow on actors and state |
 
-## 5. Code walkthrough of the Dapr building blocks
+## One case, from intake to completion
 
-The application talks to Dapr through the Python SDK (`from dapr.clients import
-DaprClient`). The SDK is a thin wrapper: under the hood every call is an
-HTTP/gRPC request to the local sidecar.
+Following one case made the individual building blocks easier to understand
+than studying them in isolation.
 
-### 5.1 Pub/Sub — decoupling intake from processing
+### Publishing one intake event
 
-**Publishing.** All three intake channels publish an `IntakeEvent` to a topic.
-The helper is a few lines:
-
-```python
-# packages/common/src/ccm_common/dapr_client.py
-from dapr.clients import DaprClient
-
-def publish(topic: str, data, settings=None) -> None:
-    """Publish a Pydantic model to a pub/sub topic."""
-    settings = settings or get_settings()
-    with DaprClient() as client:
-        client.publish_event(
-            pubsub_name=settings.pubsub_name,   # "casemgmt-pubsub"
-            topic_name=topic,                   # "case.intake"
-            data=data.model_dump_json(),
-            data_content_type="application/json",
-        )
-```
-
-The intake API uses it directly — note it does **not** know who consumes the
-event, or that a workflow exists at all:
+The REST gateway accepts a case, turns it into an `IntakeEvent`, and publishes
+it. It knows nothing about the consumer or the workflow.
 
 ```python
 # packages/api/src/ccm_api/app.py
@@ -216,41 +130,28 @@ def create_case(payload: CaseCreate) -> dict[str, str]:
         reporter=payload.reporter,
         metadata=payload.metadata,
     )
-    publish(constants.TOPIC_INTAKE, event)      # fire-and-forget
+    publish(constants.TOPIC_INTAKE, event)
     return {"case_id": event.case_id, "status": "accepted"}
 ```
 
-**Subscribing.** The `case-service` declares a subscription with the
-`dapr-ext-fastapi` helper. Dapr calls this route whenever a message lands on the
-topic; the payload arrives wrapped in a **CloudEvent** envelope, so we only pull
-out `data`:
+The shared helper contains the Dapr-specific call:
 
 ```python
-# packages/case_service/src/ccm_case_service/app.py
-from dapr.ext.fastapi import DaprApp
-
-dapr_app = DaprApp(app)
-
-class IntakeCloudEvent(BaseModel):
-    model_config = ConfigDict(extra="ignore")   # ignore the CloudEvent metadata
-    data: IntakeEvent
-
-@dapr_app.subscribe(pubsub=settings.pubsub_name, topic=constants.TOPIC_INTAKE)
-def on_intake(event: IntakeCloudEvent) -> dict[str, str]:
-    intake = event.data
-    client = DaprWorkflowClient()
-    client.schedule_new_workflow(
-        workflow=case_lifecycle,
-        input=intake.model_dump(mode="json"),
-        instance_id=intake.case_id,             # idempotency key
-    )
-    return {"status": "SUCCESS"}                # ACK the message
+# packages/common/src/ccm_common/dapr_client.py
+def publish(topic: str, data, settings=None) -> None:
+    settings = settings or get_settings()
+    with DaprClient() as client:
+        client.publish_event(
+            pubsub_name=settings.pubsub_name,
+            topic_name=topic,
+            data=data.model_dump_json(),
+            data_content_type="application/json",
+        )
 ```
 
-The component that makes `casemgmt-pubsub` a Redis topic:
+The component gives `casemgmt-pubsub` its Redis implementation:
 
 ```yaml
-# charts/case-management/templates/components.yaml (rendered)
 apiVersion: dapr.io/v1alpha1
 kind: Component
 metadata:
@@ -261,218 +162,48 @@ spec:
   metadata:
     - name: redisHost
       value: "ccm-case-management-redis:6379"
-    - name: redisPassword
-      value: ""
 ```
 
-**Why this matters:** intake and processing are fully decoupled. You can add a
-fourth channel, or a second subscriber (analytics, audit log), without touching
-the publisher. Delivery is at-least-once, which is exactly why the subscriber
-uses the `case_id` as the workflow `instance_id` — a duplicate delivery just
-tries to start the same instance again and is safely ignored.
+Pub/sub is the seam that lets me add another intake channel without changing
+the case processor. It also introduces an obligation: delivery is at least
+once, so consumers must tolerate duplicates.
 
-### 5.2 State management — persisting the case
+### Turning the event into a workflow
 
-The `case-service` owns the `Case` aggregate and stores it in the Dapr state
-store. The store is a key/value API; here each case is one key (`case:<id>`),
-plus a small index key that lists all case ids so we can implement "list all":
+`case-service` registers a subscription with `dapr-ext-fastapi`. Dapr delivers
+the payload inside a CloudEvent envelope, from which I only need `data`.
 
 ```python
-# packages/common/src/ccm_common/dapr_client.py
-class CaseRepository:
-    def save(self, case: Case) -> None:
-        with DaprClient() as client:
-            client.save_state(
-                store_name=self.store,                       # "casemgmt-statestore"
-                key=constants.case_state_key(case.case_id),  # "case:ab12..."
-                value=case.model_dump_json(),
-            )
-            self._add_to_index(client, case.case_id)
+# packages/case_service/src/ccm_case_service/app.py
+class IntakeCloudEvent(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    data: IntakeEvent
 
-    def get(self, case_id: str) -> Case | None:
-        with DaprClient() as client:
-            item = client.get_state(store_name=self.store,
-                                    key=constants.case_state_key(case_id))
-        return Case.model_validate_json(item.data) if item.data else None
 
-    def list(self) -> list[Case]:
-        keys = [constants.case_state_key(cid) for cid in self._read_index()]
-        with DaprClient() as client:
-            resp = client.get_bulk_state(store_name=self.store, keys=keys)
-        return [Case.model_validate_json(i.data) for i in resp.items if i.data]
+@dapr_app.subscribe(
+    pubsub=settings.pubsub_name,
+    topic=constants.TOPIC_INTAKE,
+    dead_letter_topic=constants.TOPIC_INTAKE_DEADLETTER,
+)
+def on_intake(event: IntakeCloudEvent) -> dict[str, str]:
+    return handle_intake(event, repo, DaprWorkflowClient())
 ```
 
-The component — note the extra `actorStateStore: "true"` flag, which is what
-lets this **same** store back Dapr Workflow (workflows are built on actors):
+I use two deduplication checks. An existing case record is a durable inbox
+marker, so a delivery after workflow completion is acknowledged without
+starting again. Before that first activity persists the case, the workflow
+instance ID prevents two active workflows for the same case. The handler only
+acknowledges an `ALREADY_EXISTS` conflict; other scheduling errors propagate.
+An inbound resiliency policy retries those failures five times and then moves
+the message to `case.intake.deadletter` instead of silently losing it.
 
-```yaml
-apiVersion: dapr.io/v1alpha1
-kind: Component
-metadata:
-  name: casemgmt-statestore
-spec:
-  type: state.redis
-  version: v1
-  metadata:
-    - name: redisHost
-      value: "ccm-case-management-redis:6379"
-    - name: redisPassword
-      value: ""
-    - name: actorStateStore      # required for Workflow
-      value: "true"
-```
+### Keeping orchestration readable
 
-> **Gotcha we hit:** `get_bulk_state(...)` returns a `BulkStatesResponse`
-> object, not a plain list — iterate `resp.items`, not `resp`. Easy to miss.
-
-Dapr state also supports **ETags** (optimistic concurrency) and **transactions**.
-This demo keeps it simple with last-write-wins, which is fine because the
-workflow serialises writes per case.
-
-### 5.3 Service invocation — calling other apps by name
-
-When one service needs a **synchronous** answer from another, it uses service
-invocation. You address the target by its **app-id**, not a hostname or IP —
-Dapr handles name resolution, mTLS, and retries. The frontend reads cases this
-way:
-
-```python
-# packages/frontend/src/ccm_frontend/client.py
-def list_cases() -> list[Case]:
-    with DaprClient() as client:
-        resp = client.invoke_method(
-            app_id=settings.case_service_app_id,  # "case-service"
-            method_name="cases",                  # GET /cases on that app
-            data=b"",
-            http_verb="GET",
-        )
-    return [Case.model_validate(i) for i in json.loads(resp.data or b"[]")]
-```
-
-And the **workflow** calls the `agent` the same way to run triage:
-
-```python
-# packages/common/src/ccm_common/dapr_client.py
-def invoke(app_id: str, method: str, data, http_verb: str = "POST") -> bytes:
-    with DaprClient() as client:
-        resp = client.invoke_method(
-            app_id=app_id, method_name=method,
-            data=data.model_dump_json(),
-            content_type="application/json", http_verb=http_verb,
-        )
-        return resp.data
-```
-
-There is **no component YAML** for service invocation — it is built into the
-sidecars. You just need both apps to have a `dapr.io/app-id`. Compare this with
-service invocation in raw Kubernetes: no `Service` DNS juggling, and you get
-mTLS and retries for free.
-
-### 5.4 Input bindings — mail arrives on a schedule
-
-The `mail-ingestion` service demonstrates an **input binding**: Dapr calls
-*your* app when an external event happens. Here the "external event" is a **cron
-timer**. Dapr invokes an HTTP route named after the binding (`POST /mail-poll`)
-on each tick:
-
-```python
-# packages/mail_ingestion/src/ccm_mail_ingestion/app.py
-@app.post("/mail-poll")                 # route name == binding name
-def mail_poll() -> dict[str, str | int]:
-    mail = _mailbox.poll()              # read one mock email
-    if mail is None:
-        return {"status": "empty", "pending": _mailbox.pending()}
-    case_id = _publish_mail(mail)       # publish onto "case.intake"
-    return {"status": "ingested", "case_id": case_id, "pending": _mailbox.pending()}
-```
-
-The binding component — the `schedule` is the only knob, and `scopes` restricts
-the trigger to just this app so no other service gets the tick:
-
-```yaml
-apiVersion: dapr.io/v1alpha1
-kind: Component
-metadata:
-  name: mail-poll                       # must match the HTTP route
-spec:
-  type: bindings.cron
-  version: v1
-  metadata:
-    - name: schedule
-      value: "@every 15s"
-scopes:
-  - mail-ingestion                      # only this app-id is triggered
-```
-
-Cron is the simplest binding, but the pattern generalises: swap the component
-`type` for `bindings.kafka`, `bindings.aws.s3`, `bindings.twilio.sms`, an IMAP
-mailbox, etc., and the **same** `/mail-poll` handler fires — your code never
-learns a vendor SDK. **Output** bindings work in the other direction
-(`client.invoke_binding(...)` to send an email or drop a file).
-
-### 5.5 Secrets — the OpenAI API key
-
-The `agent` needs an OpenAI key. Rather than reading it from a hardcoded place,
-it goes through the Dapr **secret store** API, which abstracts *where* the secret
-actually lives (Kubernetes Secret, Vault, AWS/GCP/Azure secret managers, a local
-file for dev):
-
-```python
-# packages/common/src/ccm_common/dapr_client.py
-def get_secret(secret_name: str, key: str, settings=None) -> str | None:
-    settings = settings or get_settings()
-    with DaprClient() as client:
-        resp = client.get_secret(store_name=settings.secretstore_name,  # "casemgmt-secrets"
-                                 key=secret_name)
-    return resp.secret.get(key)
-```
-
-The agent prefers an injected env var and falls back to the store, so it works
-both locally and in-cluster:
-
-```python
-# packages/agent/src/ccm_agent/triage.py
-def _resolve_api_key(self) -> str:
-    if self.settings.openai_api_key:                 # env var wins
-        return self.settings.openai_api_key
-    return get_secret(                               # else Dapr secret store
-        self.settings.openai_secret_name,
-        self.settings.openai_secret_key,
-    )
-```
-
-In Kubernetes the store is simply the cluster's own Secret API:
-
-```yaml
-apiVersion: dapr.io/v1alpha1
-kind: Component
-metadata:
-  name: casemgmt-secrets
-spec:
-  type: secretstores.kubernetes
-  version: v1
-  metadata:
-    - name: defaultNamespace
-      value: "case-management"
-```
-
-For local development the very same code reads from a JSON file instead, just by
-pointing the component at `secretstores.local.file`. **Same API, different
-backend** — the recurring Dapr theme.
-
-### 5.6 Workflow — orchestrating the case lifecycle
-
-This is the heart of the system. Dapr **Workflow** lets you write orchestration
-as ordinary code (a Python generator), while Dapr makes it **durable**: it
-persists progress after each step, so if the pod crashes mid-way, the workflow
-**resumes** where it left off by replaying the function.
-
-The orchestrator:
+The workflow is the heart of the example. It reads top-to-bottom, while Dapr
+persists its progress after each activity.
 
 ```python
 # packages/case_service/src/ccm_case_service/workflow.py
-wfr = WorkflowRuntime()
-
 _triage_retry = RetryPolicy(
     first_retry_interval=timedelta(seconds=2),
     max_number_of_attempts=4,
@@ -480,205 +211,344 @@ _triage_retry = RetryPolicy(
     max_retry_interval=timedelta(seconds=30),
 )
 
+
 @wfr.workflow(name="case_lifecycle")
 def case_lifecycle(ctx: DaprWorkflowContext, wf_input: dict):
     case_id = wf_input["case_id"]
 
     yield ctx.call_activity(persist_case, input=wf_input)
-
     triage = yield ctx.call_activity(
-        triage_case, input=wf_input, retry_policy=_triage_retry,   # auto-retry
+        triage_case,
+        input=wf_input,
+        retry_policy=_triage_retry,
     )
-
-    yield ctx.call_activity(apply_triage, input={"case_id": case_id, "triage": triage})
-    yield ctx.call_activity(route_case,   input={"case_id": case_id})
-    final_status = yield ctx.call_activity(finalize_case, input={"case_id": case_id})
+    yield ctx.call_activity(
+        apply_triage,
+        input={"case_id": case_id, "triage": triage},
+    )
+    yield ctx.call_activity(route_case, input={"case_id": case_id})
+    final_status = yield ctx.call_activity(
+        finalize_case,
+        input={"case_id": case_id},
+    )
 
     return {"case_id": case_id, "status": final_status}
 ```
 
-Each `yield ctx.call_activity(...)` durably records a step. **Activities** are
-where the side effects live — the workflow body itself must be deterministic and
-replay-safe (no clocks, no random, no direct I/O). Two representative
-activities:
+The orchestrator must be deterministic because Dapr can replay it. Network
+calls, state changes, clocks, and randomness therefore belong in activities,
+not in the workflow body. In my application, `triage_case` invokes the agent
+and the other activities update state.
 
-```python
-@wfr.activity(name="persist_case")
-def persist_case(ctx: WorkflowActivityContext, wf_input: dict) -> str:
-    case = Case.from_intake(IntakeEvent.model_validate(wf_input))
-    case.workflow_instance_id = ctx.workflow_id
-    case.status = CaseStatus.TRIAGING
-    _repo.save(case)                      # state building block
-    return case.case_id
+This gives me three things I would otherwise have to build myself:
 
-@wfr.activity(name="triage_case")
-def triage_case(ctx: WorkflowActivityContext, wf_input: dict) -> dict:
-    event = IntakeEvent.model_validate(wf_input)
-    raw = invoke(app_id=constants.APPID_AGENT, method="triage", data=event)  # service invocation
-    return TriageResult.model_validate_json(raw).model_dump(mode="json")
-```
+1. Progress survives a process restart.
+2. The network-bound triage activity has an explicit retry policy.
+3. The lifecycle remains visible as one piece of code instead of being spread
+   over several message handlers.
 
-The runtime is started with the FastAPI app lifespan:
-
-```python
-# packages/case_service/src/ccm_case_service/app.py
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    wfr.start()          # register + run the workflow/activities
-    yield
-    wfr.shutdown()
-```
-
-And you can inspect any instance's status (the `instance_id` is the `case_id`):
-
-```python
-@app.get("/cases/{case_id}/workflow")
-def get_workflow(case_id: str):
-    state = DaprWorkflowClient().get_workflow_state(case_id)
-    return {"instance_id": case_id, "runtime_status": str(state.runtime_status)}
-```
-
-**Why Workflow instead of just chaining pub/sub messages?** Three reasons:
-
-1. **Durability & replay** — progress survives crashes without you writing
-   checkpoints.
-2. **Built-in retries** — the flaky, network-bound `triage_case` step gets an
-   exponential-backoff `RetryPolicy` in one line.
-3. **Readability** — the whole lifecycle reads top-to-bottom as normal code,
-   instead of being scattered across many message handlers.
-
-Workflow is backed by Dapr **actors**, which is why the state store needed
-`actorStateStore: "true"` and why the cluster runs a **placement** service.
-
-## 6. Deploying with Helm
-
-The app ships as a single container image (each service is selected by its start
-command) and one **Helm umbrella chart** under `charts/case-management`. The
-chart renders, for every service: a `Deployment`, a `Service`, the Dapr
-**Component** manifests, a bundled Redis, and a `Secret` for the OpenAI key.
-
-### The Dapr annotations that inject the sidecar
-
-Dapr is opt-in **per pod** via annotations on the pod template. The chart loops
-over the services and stamps these on each `Deployment`:
+Dapr Workflow uses actors internally. That is why the Redis state component
+contains the following metadata:
 
 ```yaml
-# charts/case-management/templates/deployments.yaml (excerpt)
-template:
-  metadata:
-    annotations:
-      dapr.io/enabled: "true"
-      dapr.io/app-id: {{ $svc.appId | quote }}      # e.g. "case-service"
-      dapr.io/app-port: {{ $root.Values.appPort | quote }}   # 8000
-      dapr.io/app-protocol: "http"
-      dapr.io/enable-api-logging: "true"
+- name: actorStateStore
+  value: "true"
 ```
 
-`dapr.io/enabled: "true"` is what tells the **Dapr sidecar-injector** (a
-mutating webhook in the cluster) to add the `daprd` container to the pod — this
-is why every application pod shows up as `2/2 Running`. The `app-id` is the name
-other services use for invocation; `app-port` tells the sidecar where to deliver
-subscriptions and binding triggers.
+### Storing the case
 
-### Components as templates
+The `case-service` owns the `Case` aggregate. Its repository stores each case
+under `case:<id>` and keeps a separate JSON list of IDs because this example
+does not use a store-specific query API.
 
-The building-block components live in `templates/components.yaml`, so their
-Redis host is wired to the chart's own Redis service name via a helper:
+```python
+# packages/common/src/ccm_common/dapr_client.py
+class CaseRepository:
+    def save(self, case: Case) -> None:
+        with DaprClient() as client:
+            client.save_state(
+                store_name=self.store,
+                key=constants.case_state_key(case.case_id),
+                value=case.model_dump_json(),
+            )
+            self._add_to_index(client, case.case_id)
+
+    def get(self, case_id: str) -> Case | None:
+        with DaprClient() as client:
+            item = client.get_state(
+                store_name=self.store,
+                key=constants.case_state_key(case_id),
+            )
+        return Case.model_validate_json(item.data) if item.data else None
+```
+
+The index is still a deliberately small demo model, but its read-modify-write
+cycle now uses Dapr first-write concurrency and the ETag returned by Redis. If
+another workflow changes the index first, the repository re-reads and retries
+up to five times. ETag `0` gives the initial write create-if-absent semantics.
+That prevents one concurrent intake from silently removing another case ID.
+
+One small SDK surprise was that `get_bulk_state(...)` returns a
+`BulkStatesResponse`. The results are in `response.items`; the response itself
+is not the list.
+
+### Calling the agent by application ID
+
+The triage activity needs a synchronous response, so it uses service
+invocation rather than pub/sub:
+
+```python
+# packages/common/src/ccm_common/dapr_client.py
+def invoke(app_id: str, method: str, data, http_verb: str = "POST") -> bytes:
+    with DaprClient() as client:
+        response = client.invoke_method(
+            app_id=app_id,
+            method_name=method,
+            data=data.model_dump_json(),
+            content_type="application/json",
+            http_verb=http_verb,
+        )
+        return response.data
+```
+
+The workflow calls `agent` by its Dapr app ID. The frontend uses the same
+mechanism to call `intake-api` and `case-service`. My code does not construct
+Kubernetes service DNS names. Dapr provides service discovery, tracing,
+sidecar-to-sidecar encryption on Kubernetes, and built-in retries for eligible
+non-streaming invocation failures. Application-level failures still need an
+intentional policy; Dapr is not a reason to retry every request blindly.
+
+### Receiving a scheduled callback
+
+The mail service demonstrates the other traffic direction. A cron input
+binding calls the application every 15 seconds:
 
 ```yaml
+apiVersion: dapr.io/v1alpha1
+kind: Component
 metadata:
-  - name: redisHost
-    value: {{ include "cm.redisHost" . | quote }}   # "<release>-...-redis:6379"
+  name: mail-poll
+spec:
+  type: bindings.cron
+  version: v1
+  metadata:
+    - name: schedule
+      value: "@every 15s"
+scopes:
+  - mail-ingestion
 ```
 
-Because they are chart templates, component names stay in sync with the Python
-constants (`casemgmt-pubsub`, `casemgmt-statestore`, `casemgmt-secrets`,
-`mail-poll`) and everything is created/destroyed together with the release.
+The component name and route match, so Dapr invokes `POST /mail-poll`:
 
-### The commands
+```python
+# packages/mail_ingestion/src/ccm_mail_ingestion/app.py
+@app.post("/mail-poll")
+def mail_poll() -> dict[str, str | int]:
+    mail = _mailbox.poll()
+    if mail is None:
+        return {"status": "empty", "pending": _mailbox.pending()}
+    case_id = _publish_mail(mail)
+    return {
+        "status": "ingested",
+        "case_id": case_id,
+        "pending": _mailbox.pending(),
+    }
+```
 
-The README has the full set; the essentials:
+The `scopes` entry matters: only the `mail-ingestion` app receives this
+component. I applied the same rule to pub/sub, state, and secrets, so each
+sidecar only loads the components its application uses.
+
+### Being precise about the secret path
+
+The agent first checks `OPENAI_API_KEY` and only then calls the Dapr secret API:
+
+```python
+# packages/agent/src/ccm_agent/triage.py
+def _resolve_api_key(self) -> str:
+    if self.settings.openai_api_key:
+        return self.settings.openai_api_key
+    return get_secret(
+        self.settings.openai_secret_name,
+        self.settings.openai_secret_key,
+    )
+```
+
+Both environments now exercise the Dapr secret API. Locally it reads the
+ignored `dapr/secrets.local.json` file. On Kubernetes it reads only the selected
+Kubernetes Secret. The chart creates a service account per application, grants
+only the agent `get` access to that Secret, denies the default Kubernetes secret
+store, and restricts the custom store to the selected secret name. The key is
+not injected into the container environment.
+
+## Running the example yourself
+
+The commands below come from the repository rather than from a generic Dapr
+tutorial.
+
+### 1. Check out and validate the code
 
 ```bash
-# Prerequisites: OrbStack (Kubernetes), then install the Dapr control plane once
+git clone https://github.com/jettro/dapr-tryout.git
+cd dapr-tryout
+
+uv sync
+uv run ruff check .
+helm lint charts/case-management
+```
+
+### 2. Run locally
+
+This route needs Docker, the Dapr CLI initialized for self-hosted mode, Python
+3.12, uv, Redis, and an OpenAI API key.
+
+```bash
+dapr init
+docker run --detach --name ccm-redis --publish 6379:6379 redis:7-alpine
+
+cp dapr/secrets.local.json.example dapr/secrets.local.json
+${EDITOR:-vi} dapr/secrets.local.json
+
+make dev
+```
+
+`dapr/secrets.local.json` is ignored by Git. I still check `git status` before
+committing because a real credential should never enter repository history.
+
+Open the interface and the intake API documentation:
+
+```bash
+open http://localhost:8000/
+open http://localhost:8001/docs
+```
+
+Create a case in the interface. Within a few seconds, the table should show the
+case moving through triage and routing. Open the case to inspect its category,
+priority, assigned team, suggested reply, and activity log. Also wait for the
+seeded mailbox cases; they prove that the cron binding reaches the same
+workflow.
+
+The equivalent API check is:
+
+```bash
+curl --fail-with-body \
+  --request POST http://localhost:8001/cases \
+  --header 'content-type: application/json' \
+  --data '{
+    "subject": "Cannot reset password",
+    "body": "The reset link returns a 500",
+    "reporter": "me@example.com"
+  }'
+```
+
+When finished, stop `make dev` with Ctrl-C and remove the disposable Redis
+container:
+
+```bash
+docker rm --force ccm-redis
+```
+
+### 3. Deploy to Kubernetes
+
+The chart is designed for a local cluster whose container runtime can see the
+locally built image. I use OrbStack. Before deploying, I verify the current
+context instead of assuming it:
+
+```bash
+kubectl config current-context
 dapr init -k
-
-# Build the image (OrbStack shares it with the cluster; no registry needed)
 make image
-
-# Deploy, passing the OpenAI key into the chart's Secret
-export OPENAI_API_KEY=sk-...
-make deploy      # helm upgrade --install ... --set openai.apiKey=$OPENAI_API_KEY
-
-# See the sidecars (pods are 2/2) and the components
-kubectl -n case-management get pods
-kubectl -n case-management get components
 ```
 
-Providing the two agent settings is just Helm values:
+The deployment script creates or updates a Kubernetes Secret over stdin and
+makes Helm refer to it. The key does not enter command arguments or Helm release
+values. The script restarts the agent so a rotated key is read again:
 
 ```bash
-helm upgrade --install ccm charts/case-management -n case-management \
-  --set openai.apiKey=sk-REAL-KEY \
-  --set openai.model=gpt-4o-mini
+printf 'OpenAI API key (input is hidden; paste it and press Enter): '
+IFS= read -r -s OPENAI_API_KEY
+printf '\n'
+export OPENAI_API_KEY
+make deploy
+unset OPENAI_API_KEY
 ```
 
-`openai.apiKey` is written into a Kubernetes `Secret` and injected into the
-`agent` pod as `OPENAI_API_KEY`; `openai.model` becomes the `OPENAI_MODEL` env
-var. (Changing the key on a running release needs a
-`kubectl rollout restart deploy/…-agent` to pick up the new env.)
+Now verify the deployment rather than stopping after a successful Helm command:
 
-## 7. How a single case flows through the system
+```bash
+kubectl --namespace case-management get pods
+kubectl --namespace case-management get components.dapr.io
+kubectl --namespace case-management get pods \
+  --output custom-columns='NAME:.metadata.name,CONTAINERS:.status.containerStatuses[*].name'
 
-Putting the building blocks together, here is the life of one case that arrived
-by email:
+open http://localhost:30080/
+open http://localhost:30081/docs
+```
 
-1. **Cron input binding** fires `POST /mail-poll` on `mail-ingestion`.
-2. `mail-ingestion` **publishes** an `IntakeEvent` to `case.intake` (pub/sub).
-3. `case-service` is **subscribed**; its handler **schedules a Workflow** with
-   `instance_id = case_id`.
-4. The workflow runs its activities in order:
-   - `persist_case` → **saves state** (`status: triaging`).
-   - `triage_case` → **service-invokes** the `agent`, which calls OpenAI (the key
-     came from the **secret store**), with automatic **retries**.
-   - `apply_triage` / `route_case` → **update state**, and **publish**
-     `case.updated`.
-   - `finalize_case` → resolves or holds for a human, **updates state**.
-5. The **frontend** lists cases by **service-invoking** `case-service`, so the UI
-   reflects each state transition.
+Every Python pod should contain its application container and `daprd`. In the
+browser, create a case and watch it progress. Then open its detail page and
+confirm that triage and routing results are present. Submit another case through
+Swagger or `curl`, and confirm that it appears in the same list. Finally, check
+the logs if the UI does not change:
 
-Six Dapr building blocks, one coherent flow, and the application code never
-imported a Redis or OpenAI-transport or service-discovery library for the
-plumbing.
+```bash
+make logs
+```
 
-## 8. Lessons learned & gotchas
+Clean up the release and the separately managed secret when you are done:
 
-- **Pods go `2/2`.** If a pod stays `1/1`, the sidecar wasn't injected — check
-  the `dapr.io/enabled` annotation and that the namespace/injector is healthy.
-- **Workflow needs `actorStateStore: "true"`** on the state component, and the
-  **placement** service running. Forgetting the flag yields cryptic actor
-  errors.
-- **`get_bulk_state` returns an object**, not a list — use `resp.items`.
-- **Pub/sub is at-least-once.** Design consumers to be idempotent; here the
-  `case_id`-as-`instance_id` trick makes duplicate deliveries harmless.
-- **Binding route name = component name.** The cron component is `mail-poll`, so
-  the handler must be `POST /mail-poll`.
-- **Keep workflow bodies deterministic.** All I/O, time and randomness belong in
-  activities, never in the orchestrator function, because it gets replayed.
-- **Local vs. cluster is just components.** Redis + local file secret store on
-  the laptop; Redis + Kubernetes secret store in-cluster — zero code changes.
+```bash
+make undeploy
+kubectl --namespace case-management delete secret ccm-openai
+```
 
-## 9. Further reading
+## What still remains before production
 
-- Dapr docs — building blocks overview: <https://docs.dapr.io/developing-applications/building-blocks/>
-- Dapr Workflow: <https://docs.dapr.io/developing-applications/building-blocks/workflow/>
-- Pub/Sub & CloudEvents: <https://docs.dapr.io/developing-applications/building-blocks/pubsub/>
-- Bindings: <https://docs.dapr.io/developing-applications/building-blocks/bindings/>
-- Secrets management: <https://docs.dapr.io/developing-applications/building-blocks/secrets/>
-- Running Dapr on Kubernetes: <https://docs.dapr.io/operations/hosting/kubernetes/>
+This project taught me where Dapr helps, but it is intentionally a learning
+application. I would not present the current chart as a production template.
 
----
+- I would add tracing export, dashboards, alerts, resource tuning, network
+  policies, and a proper Redis deployment with persistence and authentication.
+- The JSON case index is concurrency-safe now, but a production query model
+  should support pagination and avoid reading every case for one list page.
+- I would add a supported operational workflow for inspecting and replaying the
+  dead-letter topic, with alerts when messages arrive there.
+- I would run failure-injection and load tests against the chosen production
+  pub/sub and state components; the included tests cover application decisions,
+  not an actual Dapr control plane or Redis failure.
 
-*Next post in the series: the developer experience around this app — the uv
-workspace, the single multi-service image, the `Makefile`, running everything
-locally with `dapr run -f`, and the HTMX frontend.*
+These are not reasons to avoid Dapr. They are reminders that a runtime can
+standardize integration mechanics without deciding reliability, security, and
+data ownership for me.
+
+## When I would choose Dapr again
+
+Dapr became useful once the example had multiple services and multiple forms of
+communication. I would consider it when a system needs several of its building
+blocks, has services in more than one language, or benefits from portable
+component APIs and durable orchestration.
+
+For a monolith or one small service, the sidecars and control plane are extra
+moving parts. If an application depends heavily on vendor-specific features, a
+native SDK may be the clearer choice. And for latency-sensitive paths, I would
+measure the extra hop rather than call it negligible.
+
+The main lesson for me is that Dapr moved a useful boundary. My Python services
+still contain the business decisions—how a case is triaged, routed, and
+resolved—while messaging, invocation, workflow persistence, and component
+connections sit behind consistent APIs. The boundary is valuable precisely
+because I can still see where it ends.
+
+## Further reading
+
+- [Dapr building blocks](https://docs.dapr.io/developing-applications/building-blocks/)
+- [Dapr service invocation](https://docs.dapr.io/developing-applications/building-blocks/service-invocation/)
+- [Dapr pub/sub delivery guarantees](https://docs.dapr.io/developing-applications/building-blocks/pubsub/pubsub-overview/)
+- [Dapr Workflow concepts](https://docs.dapr.io/developing-applications/building-blocks/workflow/workflow-features-concepts/)
+- [Dapr input and output bindings](https://docs.dapr.io/developing-applications/building-blocks/bindings/)
+- [Dapr secret stores](https://docs.dapr.io/developing-applications/building-blocks/secrets/)
+- [Source code for this example](https://github.com/jettro/dapr-tryout)
+
+The next post will cover the developer experience around this application: the
+uv workspace, the single multi-service image, the `Makefile`, local multi-app
+execution, and the HTMX interface.

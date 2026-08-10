@@ -5,6 +5,7 @@ description = "Shared models, settings and Dapr helpers for the case management 
 requires-python = ">=3.12"
 dependencies = [
     "dapr>=1.14.0",
+    "grpcio>=1.64",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "fastapi>=0.111",

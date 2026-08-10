@@ -9,6 +9,7 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "dapr-ext-workflow>=1.14.0",
     "dapr-ext-fastapi>=1.14.0",
+    "grpcio>=1.64",
 ]
 
 [project.scripts]

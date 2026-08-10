@@ -1,0 +1,20 @@
+apiVersion: dapr.io/v1alpha1
+kind: Configuration
+metadata:
+  name: {{ include "cm.fullname" . }}
+  labels:
+    {{- include "cm.labels" . | nindent 4 }}
+spec:
+  tracing:
+    samplingRate: {{ .Values.dapr.tracing.samplingRate | quote }}
+    stdout: {{ .Values.dapr.tracing.stdout }}
+  secrets:
+    scopes:
+      # Kubernetes provides a default store named "kubernetes" to every
+      # sidecar. Deny it so applications cannot bypass the restricted store.
+      - storeName: kubernetes
+        defaultAccess: deny
+      - storeName: {{ .Values.dapr.secretstoreName }}
+        defaultAccess: deny
+        allowedSecrets:
+          - {{ include "cm.openaiSecretName" . | quote }}

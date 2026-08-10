@@ -3,6 +3,14 @@
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/* Per-service account name, kept within the Kubernetes DNS label limit. */}}
+{{- define "cm.serviceAccountName" -}}
+{{- $suffix := printf "-%s" .name -}}
+{{- $baseLength := sub 63 (len $suffix) -}}
+{{- $base := include "cm.fullname" .root | trunc (int $baseLength) | trimSuffix "-" -}}
+{{- printf "%s%s" $base $suffix -}}
+{{- end -}}
+
 {{/* Fully-qualified release name */}}
 {{- define "cm.fullname" -}}
 {{- printf "%s-%s" .Release.Name (include "cm.name" .) | trunc 63 | trimSuffix "-" -}}
@@ -23,9 +31,5 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 
 {{/* Name of the Kubernetes secret holding the OpenAI key */}}
 {{- define "cm.openaiSecretName" -}}
-{{- if .Values.openai.existingSecret -}}
-{{- .Values.openai.existingSecret -}}
-{{- else -}}
-{{- printf "%s-openai" (include "cm.fullname" .) -}}
-{{- end -}}
+{{- required "openai.existingSecret must name a pre-created Kubernetes Secret" .Values.openai.existingSecret -}}
 {{- end -}}

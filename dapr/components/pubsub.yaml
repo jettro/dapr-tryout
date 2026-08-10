@@ -10,3 +10,7 @@ spec:
       value: localhost:6379
     - name: redisPassword
       value: ""
+scopes:
+  - intake-api
+  - mail-ingestion
+  - case-service

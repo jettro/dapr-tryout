@@ -7,3 +7,8 @@ spec:
   tracing:
     samplingRate: "1"
     stdout: true
+  secrets:
+    scopes:
+      - storeName: casemgmt-secrets
+        defaultAccess: deny
+        allowedSecrets: ["openai"]

@@ -13,6 +13,10 @@ spec:
       value: {{ include "cm.redisHost" . | quote }}
     - name: redisPassword
       value: ""
+scopes:
+  - {{ (index .Values.services "intake-api").appId | quote }}
+  - {{ (index .Values.services "mail-ingestion").appId | quote }}
+  - {{ (index .Values.services "case-service").appId | quote }}
 ---
 apiVersion: dapr.io/v1alpha1
 kind: Component
@@ -31,6 +35,8 @@ spec:
     # Required so this store can back Dapr Workflow (actor state).
     - name: actorStateStore
       value: "true"
+scopes:
+  - {{ (index .Values.services "case-service").appId | quote }}
 ---
 # Kubernetes-native secret store, exposed under our logical name so the agent
 # can read the OpenAI key via the Dapr secret store building block.
@@ -46,6 +52,8 @@ spec:
   metadata:
     - name: defaultNamespace
       value: {{ .Release.Namespace | quote }}
+scopes:
+  - {{ (index .Values.services "agent").appId | quote }}
 ---
 # Cron input binding that drives the mail-ingestion service. Dapr invokes
 # POST /mail-poll on the mail-ingestion app on each tick.

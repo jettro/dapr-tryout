@@ -12,9 +12,11 @@ Dapr building blocks that are in use obvious:
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from dapr.clients import DaprClient
+from dapr.clients.grpc._state import Concurrency, Consistency, StateOptions
+from grpc import RpcError, StatusCode
 
 from ccm_common import constants
 from ccm_common.logging import get_logger
@@ -22,6 +24,11 @@ from ccm_common.models import Case
 from ccm_common.settings import Settings, get_settings
 
 logger = get_logger("ccm.dapr")
+
+_INDEX_WRITE_OPTIONS = StateOptions(
+    consistency=Consistency.strong,
+    concurrency=Concurrency.first_write,
+)
 
 
 def publish(topic: str, data: BaseLikeModel, settings: Settings | None = None) -> None:
@@ -70,12 +77,17 @@ class CaseRepository:
     query API.
     """
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        client_factory: Callable[[], DaprClient] = DaprClient,
+    ) -> None:
         self.settings = settings or get_settings()
         self.store = self.settings.statestore_name
+        self._client_factory = client_factory
 
     def save(self, case: Case) -> None:
-        with DaprClient() as client:
+        with self._client_factory() as client:
             client.save_state(
                 store_name=self.store,
                 key=constants.case_state_key(case.case_id),
@@ -85,7 +97,7 @@ class CaseRepository:
         logger.info("Saved case %s (status=%s)", case.case_id, case.status)
 
     def get(self, case_id: str) -> Case | None:
-        with DaprClient() as client:
+        with self._client_factory() as client:
             item = client.get_state(
                 store_name=self.store, key=constants.case_state_key(case_id)
             )
@@ -98,7 +110,7 @@ class CaseRepository:
         if not ids:
             return []
         keys = [constants.case_state_key(cid) for cid in ids]
-        with DaprClient() as client:
+        with self._client_factory() as client:
             resp = client.get_bulk_state(store_name=self.store, keys=keys)
         cases: list[Case] = []
         for item in resp.items:
@@ -110,30 +122,64 @@ class CaseRepository:
     # -- index helpers -------------------------------------------------
 
     def _read_index(self) -> list[str]:
-        with DaprClient() as client:
+        with self._client_factory() as client:
             item = client.get_state(store_name=self.store, key=constants.CASE_INDEX_KEY)
-        if not item.data:
-            return []
-        try:
-            return list(json.loads(item.data))
-        except json.JSONDecodeError:
-            return []
+        return _decode_case_index(item.data)
 
     def _add_to_index(self, client: DaprClient, case_id: str) -> None:
-        item = client.get_state(store_name=self.store, key=constants.CASE_INDEX_KEY)
-        ids: list[str] = []
-        if item.data:
-            try:
-                ids = list(json.loads(item.data))
-            except json.JSONDecodeError:
-                ids = []
-        if case_id not in ids:
+        for attempt in range(1, constants.CASE_INDEX_MAX_WRITE_ATTEMPTS + 1):
+            item = client.get_state(store_name=self.store, key=constants.CASE_INDEX_KEY)
+            ids = _decode_case_index(item.data)
+            if case_id in ids:
+                return
+
             ids.append(case_id)
-            client.save_state(
-                store_name=self.store,
-                key=constants.CASE_INDEX_KEY,
-                value=json.dumps(ids),
-            )
+            try:
+                client.save_state(
+                    store_name=self.store,
+                    key=constants.CASE_INDEX_KEY,
+                    value=json.dumps(ids),
+                    # Redis treats ETag "0" as create-if-absent. Existing keys
+                    # use the version returned by get_state.
+                    etag=item.etag or "0",
+                    options=_INDEX_WRITE_OPTIONS,
+                )
+                return
+            except RpcError as exc:
+                if not _is_etag_conflict(exc):
+                    raise
+                logger.info(
+                    "Case index changed concurrently; retrying (%s/%s)",
+                    attempt,
+                    constants.CASE_INDEX_MAX_WRITE_ATTEMPTS,
+                )
+
+        raise RuntimeError(
+            "Could not update the case index after "
+            f"{constants.CASE_INDEX_MAX_WRITE_ATTEMPTS} concurrent writes"
+        )
+
+
+def _decode_case_index(data: bytes) -> list[str]:
+    if not data:
+        return []
+    try:
+        value = json.loads(data)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        logger.warning("Ignoring malformed case index state")
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        logger.warning("Ignoring case index state with an unexpected shape")
+        return []
+    return value
+
+
+def _is_etag_conflict(exc: RpcError) -> bool:
+    code = exc.code()
+    if code in {StatusCode.ABORTED, StatusCode.FAILED_PRECONDITION}:
+        return True
+    details = (exc.details() or "").lower()
+    return "etag" in details and ("mismatch" in details or "failed to set key" in details)
 
 
 # Structural typing: anything with model_dump_json (i.e. a Pydantic model).

@@ -1,0 +1,28 @@
+# Only the agent service account may read the one Kubernetes Secret exposed by
+# the Dapr secret-store component.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "cm.fullname" . }}-agent-secret-reader
+  labels:
+    {{- include "cm.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      - {{ include "cm.openaiSecretName" . | quote }}
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "cm.fullname" . }}-agent-secret-reader
+  labels:
+    {{- include "cm.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "cm.serviceAccountName" (dict "root" . "name" "agent") }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "cm.fullname" . }}-agent-secret-reader

@@ -13,3 +13,5 @@ spec:
     # Required so the state store can back Dapr Workflow (actors).
     - name: actorStateStore
       value: "true"
+scopes:
+  - case-service

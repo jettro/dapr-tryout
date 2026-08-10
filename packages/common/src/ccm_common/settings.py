@@ -13,8 +13,8 @@ class Settings(BaseSettings):
     """Configuration shared by all services.
 
     Values are read from environment variables (and a local .env file when
-    present). In Kubernetes these are injected by the Helm chart and, for the
-    OpenAI key, sourced from a Kubernetes Secret via the Dapr secret store.
+    present). In Kubernetes the non-secret settings are injected by Helm; the
+    agent retrieves the OpenAI key through the Dapr secret-store API.
     """
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="", extra="ignore")
@@ -40,7 +40,8 @@ class Settings(BaseSettings):
     # Agent / OpenAI configuration.
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o-mini"
-    # Optional: read the OpenAI key from the Dapr secret store instead of env.
+    # The environment value is an explicit local override. Kubernetes sets the
+    # secret name/key and lets the agent retrieve the value through Dapr.
     openai_secret_name: str = "openai"
     openai_secret_key: str = "OPENAI_API_KEY"
 

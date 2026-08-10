@@ -93,9 +93,14 @@ scripts/           build-image.sh, deploy.sh, dev.sh
 # 1. Build the image (available to the cluster directly on OrbStack)
 make image                 # or: ./scripts/build-image.sh
 
-# 2. Deploy with Helm
-export OPENAI_API_KEY=sk-...
-make deploy                # or: ./scripts/deploy.sh
+# 2. Deploy. The script creates/updates a Kubernetes Secret without passing
+#    the key through Helm values.
+printf 'OpenAI API key (input is hidden; paste it and press Enter): '
+IFS= read -r -s OPENAI_API_KEY
+printf '\n'
+export OPENAI_API_KEY
+make deploy
+unset OPENAI_API_KEY
 
 # 3. Open the UI and API
 open http://localhost:30080          # frontend
@@ -139,48 +144,49 @@ Configuration is read from environment variables (see `ccm_common/settings.py`):
 
 | Variable            | Default            | Used by     |
 |---------------------|--------------------|-------------|
-| `OPENAI_API_KEY`    | –                  | agent       |
+| `OPENAI_API_KEY`    | –                  | agent (explicit local override) |
+| `OPENAI_SECRET_NAME`| `openai`           | agent       |
+| `OPENAI_SECRET_KEY` | `OPENAI_API_KEY`   | agent       |
 | `OPENAI_MODEL`      | `gpt-4o-mini`      | agent       |
 | `LOG_LEVEL`         | `INFO`             | all         |
 | `PUBSUB_NAME`       | `casemgmt-pubsub`  | all         |
 | `STATESTORE_NAME`   | `casemgmt-statestore` | all      |
 | `SECRETSTORE_NAME`  | `casemgmt-secrets` | agent       |
 
-In Kubernetes the OpenAI key is stored in a Kubernetes Secret (created by the
-chart from `--set openai.apiKey=...`) and injected into the agent; it is also
-readable through the Dapr Kubernetes secret store component.
+In Kubernetes, the deploy script creates or updates an externally managed
+Secret named `ccm-openai`. The agent retrieves the key through the Dapr
+Kubernetes secret-store component. The key is not injected into the container
+environment and is not stored in Helm release values.
 
 ### Setting the OpenAI key and model
 
-Both are Helm values (`charts/case-management/values.yaml`):
+The normal deployment path keeps the key out of command arguments and Helm:
 
 ```bash
-# On install/upgrade
-helm upgrade --install ccm charts/case-management -n case-management --create-namespace \
-  --set openai.apiKey=sk-REAL-KEY \
-  --set openai.model=gpt-4o-mini
-
-# Change only these on an existing release (keep other values)
-helm upgrade ccm charts/case-management -n case-management --reuse-values \
-  --set openai.apiKey=sk-REAL-KEY \
-  --set openai.model=gpt-4o
-kubectl -n case-management rollout restart deploy/ccm-case-management-agent
+printf 'OpenAI API key (input is hidden; paste it and press Enter): '
+IFS= read -r -s OPENAI_API_KEY
+printf '\n'
+export OPENAI_API_KEY
+make deploy
+unset OPENAI_API_KEY
 ```
 
-- `openai.apiKey` → Kubernetes Secret `ccm-case-management-openai` → injected into
-  the `agent` pod as `OPENAI_API_KEY`.
-- `openai.model` → `OPENAI_MODEL` env on the services (only the agent uses it).
-- Changing the key on a running release requires the `rollout restart` above so
-  the agent pod picks up the new env var.
+- `OPENAI_SECRET_NAME` can select another Secret name for `make deploy`.
+- `openai.model` remains a non-secret Helm value and becomes `OPENAI_MODEL`.
+- The agent reads the secret lazily when it first creates the OpenAI client;
+  `make deploy` restarts that deployment so rotations are picked up.
 
-Alternatively, reference a Secret you manage yourself:
+To deploy with a Secret managed by another system, omit `OPENAI_API_KEY` and
+provide its name:
 
 ```bash
-kubectl -n case-management create secret generic my-openai \
-  --from-literal=OPENAI_API_KEY=sk-REAL-KEY
-helm upgrade ccm charts/case-management -n case-management --reuse-values \
-  --set openai.existingSecret=my-openai
+OPENAI_SECRET_NAME=my-openai make deploy
 ```
+
+The chart creates a separate service account per application. Only the agent's
+service account can read the selected Secret, and Dapr secret scoping denies
+access to every other Secret. Pub/sub, state, bindings, and secret components
+are also scoped to the application IDs that use them.
 
 ## Documentation
 
@@ -192,4 +198,5 @@ helm upgrade ccm charts/case-management -n case-management --reuse-values \
 ```bash
 make lint     # ruff
 make sync     # uv sync
+uv run pytest # unit tests for idempotency and concurrent index updates
 ```
