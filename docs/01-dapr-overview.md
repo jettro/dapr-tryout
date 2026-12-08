@@ -391,13 +391,14 @@ def _resolve_api_key(self) -> str:
     )
 ```
 
-The environment variable is an explicit override. With the documented local and Kubernetes configurations,
-OPENAI_API_KEY is not set in the application environment, so the agent retrieves it through Dapr. Locally 
-it reads the ignored `dapr/secrets.local.json` file. On Kubernetes it reads only the selected
-Kubernetes Secret. The chart creates a service account per application, grants
-only the agent `get` access to that Secret, denies the default Kubernetes secret
-store, and restricts the custom store to the selected secret name. The key is
-not injected into the container environment.
+The environment variable is an explicit override. With the documented local
+and Kubernetes configurations, `OPENAI_API_KEY` is not set in the application
+environment, so the agent retrieves it through Dapr. Locally, Dapr reads the
+ignored `dapr/secrets.local.json` file. On Kubernetes, Dapr reads only the
+selected Kubernetes Secret. The chart creates a service account per application,
+grants only the agent `get` access to that Secret, denies the default Kubernetes
+secret store, and restricts the custom store to the selected secret name. The
+key is not injected into the container environment.
 
 ## Running the example yourself
 
