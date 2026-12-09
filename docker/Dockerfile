@@ -25,16 +25,21 @@ COPY packages/api/pyproject.toml packages/api/pyproject.toml
 COPY packages/case_service/pyproject.toml packages/case_service/pyproject.toml
 COPY packages/frontend/pyproject.toml packages/frontend/pyproject.toml
 COPY packages/mail_ingestion/pyproject.toml packages/mail_ingestion/pyproject.toml
+COPY packages/kubernetes/pyproject.toml packages/kubernetes/pyproject.toml
 RUN uv sync --frozen --no-dev --no-install-workspace
 
 # 2) Copy the workspace source and install the local packages.
 COPY packages ./packages
+COPY scripts/tutorial-traffic.py scripts/tutorial-records.py /app/
 COPY README.md ./README.md
 RUN uv sync --frozen --no-dev
 
 # Run as a non-root user.
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app
 USER appuser
+
+ARG TUTORIAL_BUILD_LABEL=local
+ENV K8S_BUILD_LABEL=${TUTORIAL_BUILD_LABEL}
 
 EXPOSE 8000
 

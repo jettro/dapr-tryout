@@ -1,5 +1,7 @@
-{% if not cases %}
-<tr class="empty"><td colspan="5">No cases yet. Submit one, or wait for mail ingestion.</td></tr>
+{% if error %}
+<tr><td colspan="5" role="alert">{{ error }}</td></tr>
+{% elif not cases %}
+<tr class="empty"><td colspan="5">No cases yet. Submit one{% if show_mail_ingestion | default(true) %}, or wait for mail ingestion{% endif %}.</td></tr>
 {% endif %}
 {% for case in cases %}
 <tr onclick="window.location='/cases/{{ case.case_id }}'" class="clickable">

@@ -1,0 +1,6 @@
+runtime:
+  triageCpuIterations: 200000
+workloads:
+  triage:
+    resources:
+      limits: {cpu: 100m}

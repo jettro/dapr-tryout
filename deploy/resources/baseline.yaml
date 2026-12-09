@@ -1,0 +1,9 @@
+image:
+  tag: kubernetes-v6
+runtime:
+  closeConnections: true
+workloads:
+  triage:
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 256Mi}

@@ -1,0 +1,4 @@
+workloads:
+  triage:
+    resources:
+      limits: {cpu: 500m}

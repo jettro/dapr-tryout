@@ -1,0 +1,6 @@
+apiVersion: v2
+name: kubernetes-tutorial
+description: Dapr-free tutorial application; Redis, storage, monitoring and Gateway are external.
+type: application
+version: 0.2.0
+appVersion: "0.1.0"

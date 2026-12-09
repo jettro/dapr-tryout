@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-data
+  namespace: ccm-kubernetes
+spec:
+  # Omit storageClassName to use this cluster's default class. An explicit ""
+  # would disable default-class provisioning. Inspect the class in the chapter.
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

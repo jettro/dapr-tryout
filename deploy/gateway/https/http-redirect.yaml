@@ -1,0 +1,18 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: frontend-http-redirect
+  namespace: ccm-kubernetes
+spec:
+  parentRefs:
+    - name: ccm
+      sectionName: http
+  hostnames: [cases.test]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /}
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 302

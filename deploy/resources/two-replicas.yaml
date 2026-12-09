@@ -1,0 +1,3 @@
+workloads:
+  triage:
+    replicas: 2

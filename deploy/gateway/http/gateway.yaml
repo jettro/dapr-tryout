@@ -1,0 +1,18 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: ccm
+  namespace: ccm-kubernetes
+spec:
+  gatewayClassName: ccm-local
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: cases.test
+      allowedRoutes:
+        namespaces:
+          from: Same
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute

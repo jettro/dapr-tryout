@@ -10,8 +10,16 @@
   <body>
     <header>
       <a href="/" class="brand">📁 Case Management</a>
-      <span class="badge">powered by Dapr</span>
+      <span class="badge">{{ runtime_label | default("powered by Dapr") }}</span>
     </header>
     <main>{% block content %}{% endblock %}</main>
+    {% if tutorial_mode %}
+    <script>
+      // Show backend error fragments, but keep the failed request marked as an error.
+      document.body.addEventListener('htmx:beforeSwap', function (event) {
+        if (event.detail.xhr.status === 502) event.detail.shouldSwap = true;
+      });
+    </script>
+    {% endif %}
   </body>
 </html>

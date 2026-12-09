@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tutorial-config
+  namespace: ccm-kubernetes
+data:
+  K8S_CASE_SERVICE_URL: http://cases:8000
+  K8S_TRIAGE_URL: http://triage:8000
+  K8S_REDIS_URL: redis://redis:6379/0
+  K8S_STARTUP_DELAY_SECONDS: "0"
+  K8S_TRIAGE_DELAY_SECONDS: "0"
+  K8S_TRIAGE_FAIL: "false"

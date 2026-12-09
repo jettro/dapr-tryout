@@ -1,0 +1,7 @@
+runtime:
+  triageMemoryMiB: 128
+workloads:
+  triage:
+    resources:
+      requests: {memory: 64Mi}
+      limits: {memory: 96Mi}

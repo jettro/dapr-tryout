@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ccm-kubernetes
+resources:
+  - ../monitoring
+  - ../client
+images:
+  - name: ccm
+    newTag: kubernetes-v3
+patches:
+  - path: cases-lab.yaml
+  - path: triage-lab.yaml

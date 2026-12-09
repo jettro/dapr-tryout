@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ccm-kubernetes
+resources:
+  - ../kubernetes
+  - prometheus.yaml
+  - grafana.yaml
+images:
+  - name: ccm
+    newTag: kubernetes-v2
+configMapGenerator:
+  - name: tutorial-prometheus
+    files:
+      - prometheus.yml=prometheus.kubernetes.yaml
+  - name: tutorial-grafana-datasources
+    files:
+      - prometheus.yaml=grafana/datasources.yaml
+  - name: tutorial-grafana-providers
+    files:
+      - tutorial.yaml=grafana/dashboards.yaml
+  - name: tutorial-grafana-dashboard
+    files:
+      - case-management.json=grafana/case-management.json

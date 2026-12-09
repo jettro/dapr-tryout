@@ -8,7 +8,10 @@ venv
 .mypy_cache
 .env
 charts
-scripts
+# The tutorial Dockerfile copies these two helpers into the image.
+scripts/*
+!scripts/tutorial-traffic.py
+!scripts/tutorial-records.py
 dapr
 *.md
 !README.md

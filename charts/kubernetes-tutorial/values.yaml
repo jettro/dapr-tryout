@@ -1,0 +1,36 @@
+image:
+  repository: ccm
+  tag: kubernetes-v4
+  pullPolicy: IfNotPresent
+redis:
+  url: redis://redis:6379/0
+  key: kubernetes-tutorial:cases
+runtime:
+  startupDelaySeconds: 0
+  triageDelaySeconds: 0
+  triageFail: false
+  triageCpuIterations: 0
+  triageMemoryMiB: 0
+  closeConnections: false
+workloads:
+  frontend:
+    autoscaling: {enabled: false, minReplicas: 1, maxReplicas: 3, targetCPUUtilization: 60}
+    replicas: 1
+    imageTag: ""
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 256Mi}
+  cases:
+    autoscaling: {enabled: false, minReplicas: 1, maxReplicas: 3, targetCPUUtilization: 60}
+    replicas: 1
+    imageTag: ""
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 256Mi}
+  triage:
+    autoscaling: {enabled: false, minReplicas: 1, maxReplicas: 3, targetCPUUtilization: 60}
+    replicas: 1
+    imageTag: ""
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 256Mi}

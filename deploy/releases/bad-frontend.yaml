@@ -1,0 +1,4 @@
+# Layer after build-b.yaml; only the frontend image changes.
+workloads:
+  frontend:
+    imageTag: intentionally-not-built

@@ -1,0 +1,9 @@
+Release {{ .Release.Name }} manages frontend/cases/triage Deployments and
+Services, {{ .Release.Name }}-runtime and any enabled application HPAs.
+Names are stable for the existing
+Gateway routes and Prometheus discovery: install one tutorial release per namespace.
+
+Redis, its PVC, the namespace, monitoring and Gateway resources remain external.
+Do not reapply the earlier full Kustomize overlays over Helm-managed applications.
+Uninstall removes the adopted application workloads and Services, but not Redis/PVC.
+When an HPA is enabled, it controls replicas; the Deployment template omits replicas.

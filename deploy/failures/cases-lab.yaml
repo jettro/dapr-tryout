@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cases
+  namespace: ccm-kubernetes
+spec:
+  template:
+    spec:
+      terminationGracePeriodSeconds: 25
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: cases
+          env:
+            - name: K8S_ENABLE_LAB_CONTROLS
+              value: "true"
+          lifecycle:
+            preStop:
+              exec:
+                command: [python, -c, "import time; time.sleep(3)"]
+          volumeMounts:
+            - name: lab-tmp
+              mountPath: /tmp
+      volumes:
+        - name: lab-tmp
+          emptyDir: {}

@@ -3,7 +3,7 @@
 <section class="grid">
   <div class="card">
     <h2>New case</h2>
-    <form hx-post="/cases" hx-target="#rows" hx-swap="innerHTML" hx-on::after-request="this.reset()">
+    <form hx-post="/cases" hx-target="#rows" hx-swap="innerHTML" hx-on::after-request="if(event.detail.successful) this.reset()">
       <label>Subject
         <input type="text" name="subject" required placeholder="Short summary" />
       </label>
@@ -15,7 +15,11 @@
       </label>
       <button type="submit">Submit case</button>
     </form>
+    {% if show_mail_ingestion | default(true) %}
     <p class="hint">Cases can also arrive by <strong>mail</strong> (cron ingestion) or the <strong>API</strong>.</p>
+    {% else %}
+    <p class="hint">Triage runs during this request. A failed submission is not retried automatically.</p>
+    {% endif %}
   </div>
 
   <div class="card">
