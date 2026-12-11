@@ -219,6 +219,13 @@ are also scoped to the application IDs that use them.
   why switching mounts is not a migration, backup or high-availability setup.
   Full-stack cleanup deletes the namespace and PVC; the PV's reclaim policy
   determines backing-storage handling.
+  To repeat chapter 5 from a clean baseline, run
+  `make storage-reset CONTEXT=orbstack` (substitute your local context).
+  This deletes the complete `ccm-kubernetes` namespace, including its data,
+  then recreates the disposable application, monitoring and client resources.
+  Record checks use `sh scripts/tutorial-read-cases.sh SUBJECT`: the current
+  checkout's GET-only helper runs inside the client, with bounded retries and
+  an optional `--wait-for absent` check, without rebuilding an older image.
 - Chapter 6, **Expose the application through a Gateway**, is authored in the
   website's `content/tutorials/kubernetes-introduction/external-access/` bundle.
   `deploy/gateway/http/` and `deploy/gateway/https/` contain edge resources only,

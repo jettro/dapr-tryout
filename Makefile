@@ -19,6 +19,7 @@ help:
 	@echo "  tutorial-test - run all tests, including the tutorial baseline"
 	@echo "  monitoring-up   - run the chapter 3 stack with Prometheus and Grafana"
 	@echo "  monitoring-down - remove the chapter 3 stack and its disposable state"
+	@echo "  storage-reset CONTEXT=... - delete tutorial data and restore chapter 5's disposable baseline"
 
 sync:
 	uv sync
@@ -59,3 +60,8 @@ monitoring-up:
 
 monitoring-down:
 	docker compose -f compose.kubernetes.yaml -f compose.monitoring.yaml down --volumes
+
+.PHONY: storage-reset
+storage-reset:
+	@test -n "$(CONTEXT)" || { echo 'Specify your local context: make storage-reset CONTEXT=orbstack'; exit 1; }
+	sh scripts/tutorial-storage-reset.sh "$(CONTEXT)"
