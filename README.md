@@ -10,6 +10,19 @@ It is a single Python codebase managed as a **uv workspace** (one virtual
 environment, multiple packages), packaged as one container image, and deployed
 with a **Helm** umbrella chart.
 
+## Kubernetes tutorial
+
+This repository also contains a **Dapr-free Kubernetes tutorial** using the same
+case management domain, with direct HTTP calls, Redis and deterministic triage.
+No Dapr runtime or OpenAI key is needed. It covers deployment, monitoring,
+failures, storage, Gateway access, Helm, scaling and security.
+
+Start with the [Kubernetes project guide](packages/kubernetes/README.md) for the
+application flow, code layout, deployment files and local run commands. The
+[tutorial source reference](docs/kubernetes/02-case-management-baseline.md)
+points to the full walkthrough maintained in the website repository. The
+sections below describe the original Dapr demo.
+
 ---
 
 ## Architecture
@@ -71,10 +84,14 @@ packages/
   case_service/    ccm_case_service – workflow + query API
   frontend/        ccm_frontend – HTMX UI
   mail_ingestion/  ccm_mail_ingestion – cron mail ingestion
+  kubernetes/      ccm_kubernetes – Dapr-free tutorial (see its README)
 docker/Dockerfile  single image for all services (command selects the service)
 dapr/              components + config + multi-app run file (local dev)
-charts/case-management/  Helm umbrella chart
-scripts/           build-image.sh, deploy.sh, dev.sh
+charts/case-management/  Helm umbrella chart for the Dapr demo
+charts/kubernetes-tutorial/  Helm chart for the tutorial applications
+deploy/            Kubernetes tutorial manifests and exercise profiles
+compose.kubernetes.yaml  local tutorial baseline (monitoring override alongside it)
+scripts/           Dapr build/deploy/dev scripts and tutorial helpers
 ```
 
 ---
@@ -190,78 +207,10 @@ are also scoped to the application IDs that use them.
 
 ## Documentation
 
-- [`docs/kubernetes/02-case-management-baseline.md`](docs/kubernetes/02-case-management-baseline.md)
-  — points to the canonical website chapter for the Dapr-free baseline. The
-  tutorial prose is maintained in `coenradie_com`, while this repository owns
-  the runnable code, manifests and tests. Start locally with
-  `make tutorial-up`; no OpenAI key or Dapr runtime is needed. The tutorial uses
-  `compose.kubernetes.yaml` and `deploy/kubernetes/` instead of the Dapr chart.
-- Chapter 3, **Observe the application**, is authored in the website's
-  `content/tutorials/kubernetes-introduction/monitoring/` bundle. Run
-  `make monitoring-up` for the instrumented Compose sample, Prometheus
-  (<http://localhost:9090>) and the provisioned Grafana dashboard
-  (<http://localhost:3000/d/ccm-observe>). For Kubernetes use
-  `kubectl apply -k deploy/monitoring` with image `ccm:kubernetes-v2` available.
-  The traffic driver is `uv run python scripts/tutorial-traffic.py`.
-- Chapter 4, **Health checks, failures and shutdown**, is authored in the
-  website's `content/tutorials/kubernetes-introduction/health-and-failures/`
-  bundle. Build `ccm:kubernetes-v3`, then use `kubectl apply -k deploy/failures`.
-  This opt-in overlay includes monitoring and an in-cluster `lab-client` Pod,
-  enables filesystem fault markers for cases/triage, and adds a shutdown hook.
-  The chapter explains each fault, its expected observations and cleanup.
-  Fault controls are disabled in the normal baseline and monitoring overlays.
-- Chapter 5, **Choose and preserve application state**, is authored in the
-  website's `content/tutorials/kubernetes-introduction/storage/` bundle.
-  `deploy/storage/` adds Redis AOF persistence and a 1 GiB PVC to the monitoring
-  stack. It reuses the chapter 3 application image and chapter 4 client image;
-  no new application code is required. Inspect your default StorageClass first.
-  The walkthrough compares records before/after Pod replacement and explains
-  why switching mounts is not a migration, backup or high-availability setup.
-  Full-stack cleanup deletes the namespace and PVC; the PV's reclaim policy
-  determines backing-storage handling.
-  To repeat chapter 5 from a clean baseline, run
-  `make storage-reset CONTEXT=orbstack` (substitute your local context).
-  This deletes the complete `ccm-kubernetes` namespace, including its data,
-  then recreates the disposable application, monitoring and client resources.
-  Record checks use `sh scripts/tutorial-read-cases.sh SUBJECT`: the current
-  checkout's GET-only helper runs inside the client, with bounded retries and
-  an optional `--wait-for absent` check, without rebuilding an older image.
-- Chapter 6, **Expose the application through a Gateway**, is authored in the
-  website's `content/tutorials/kubernetes-introduction/external-access/` bundle.
-  `deploy/gateway/http/` and `deploy/gateway/https/` contain edge resources only,
-  so applying them does not replace chapter 5's persistent Redis configuration.
-  Install/select the pinned compatible Envoy Gateway controller and apply the
-  separate cluster-scoped `deploy/gateway/gateway-class.yaml` first. The HTTPS
-  overlay expects a locally generated `cases-local-tls` Secret; no key material
-  belongs in Git. The chapter covers reachable LoadBalancer addresses, local
-  name resolution, TLS and fault diagnosis.
-- Chapter 7, **Package and release with Helm**, is authored in the website's
-  `content/tutorials/kubernetes-introduction/helm-and-releases/` bundle. The new
-  `charts/kubernetes-tutorial/` owns only the three application Deployments,
-  their Services and a runtime ConfigMap; it leaves Redis/PVC, monitoring and
-  Gateway resources external. It deliberately adopts the existing application
-  objects using Helm 4, then uses `deploy/releases/` values to demonstrate
-  identifiable builds, a failed image rollout and rollback. Read the ownership
-  handover before installing; afterward use Helm rather than the old full-stack
-  Kustomize overlays for application changes. The original Dapr chart and
-  `make deploy` remain separate workflows.
-- Chapter 8, **Measure resources and scale deliberately**, is authored in the
-  website's `content/tutorials/kubernetes-introduction/resources-and-scaling/`
-  bundle. Image `ccm:kubernetes-v6` adds bounded CPU/startup-memory controls and
-  the concurrent, duration-limited client. Chart 0.2.0 adds optional HPAs and
-  omits Deployment replicas when an HPA controls scale. Use Helm value profiles
-  in `deploy/resources/`; only its `client/` directory is a Kustomize overlay.
-  The chapter compares CPU quotas/replicas, observes a deliberate startup OOM,
-  checks Metrics Server support and restores a non-autoscaled baseline.
-- Chapter 9, **Configure and secure the application**, is authored in the
-  website's `content/tutorials/kubernetes-introduction/configuration-and-security/`
-  bundle. `deploy/security/config` runs a disposable v6 inspector with a fake
-  credential created in the lab. `deploy/security/network` contains the policy
-  exercise for clusters with NetworkPolicy enforcement. The walkthrough checks
-  configuration refresh, Prometheus discovery permissions and allowed and
-  denied connections before cleaning up the chapter's resources.
-- [`docs/01-dapr-overview.md`](docs/01-dapr-overview.md) — an introduction to
-  Dapr and a code walkthrough of every building block used in this project.
+- [Dapr overview and code walkthrough](docs/01-dapr-overview.md) — the building
+  blocks used in the original demo.
+- [Kubernetes project guide](packages/kubernetes/README.md) — application layout,
+  deployment stages, development commands and the tutorial source reference.
 
 ## Development
 
